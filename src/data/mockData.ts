@@ -1,0 +1,4 @@
+export const APP_LOGO_URL = '/Logo_KLIKVOICE.png';
+
+export const USER_AVATAR_URL =
+  'https://lh3.googleusercontent.com/aida-public/AB6AXuADDBfkekDUttw39ZhZJe1Ryy6aFlPcVNV5BiXu7SZLTl_Zr9CylI1RzedpPXxNr2WTwmJtBsqytApzVTNHW9xgI6WmrW5f-Gx7XPWoEHqXm0X-97_RbG8Wq01kKBCUaUP7y_mWKDjGWi1_a08nQ7QalKV1MIR_Ev9qS3MpBy__hkfW6m3OvlTsF5HoL2keT6M9hTd3L-LsqYxBab9daLcBwUDEYiLE-UAwrhxjl_Ij';
