@@ -610,16 +610,30 @@ export const PengaturanPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              <div className="rounded-lg bg-surface-container p-space-sm border border-outline-variant/15 mt-space-xs">
-                <p className="font-label-sm text-label-sm text-on-surface mb-1">
-                  Cara menjalankan gratis di PC (Python) atau Google Colab (T4 GPU):
-                </p>
-                <code className="block text-[11px] leading-relaxed text-on-surface-variant font-mono break-all">
-                  pip install chatterbox-tts fastapi uvicorn python-multipart torchaudio &amp;&amp; python server/klikvoice_clone_server.py
+              <div className="rounded-lg bg-surface-container p-space-sm border border-outline-variant/15 mt-space-xs flex flex-col gap-space-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+                  <div>
+                    <p className="font-label-sm text-label-sm text-on-surface">
+                      Cara Paling Mudah (Gratis via Google Colab GPU T4):
+                    </p>
+                    <p className="font-label-sm text-label-sm text-on-surface-variant">
+                      Unduh notebook siap pakai, unggah ke colab.research.google.com (Upload notebook), pilih T4 GPU, jalankan selnya, lalu tempel URL yang muncul ke kotak di atas.
+                    </p>
+                  </div>
+                  <a
+                    href="/KlikVoice_Colab_Server.ipynb"
+                    download="KlikVoice_Colab_Server.ipynb"
+                    className="inline-flex items-center justify-center gap-1.5 px-space-md py-space-xs rounded-xl bg-surface-container-high hover:bg-surface-bright text-tertiary border border-tertiary/30 font-label-md text-label-md transition-colors shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-title-sm">
+                      download
+                    </span>
+                    <span>Unduh Notebook Colab (.ipynb)</span>
+                  </a>
+                </div>
+                <code className="block text-[11px] leading-relaxed text-on-surface-variant font-mono break-all pt-1 border-t border-outline-variant/15">
+                  Lokal PC: pip install chatterbox-tts fastapi uvicorn python-multipart torchaudio soundfile &amp;&amp; python server/klikvoice_clone_server.py
                 </code>
-                <p className="font-label-sm text-label-sm text-on-surface-variant mt-1">
-                  Panduan lengkap Google Colab + tunnel HTTPS tersedia di file <strong className="text-on-surface">server/README.md</strong>.
-                </p>
               </div>
             </div>
           </div>

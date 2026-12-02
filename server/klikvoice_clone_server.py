@@ -140,7 +140,13 @@ async def clone_and_tts(
                 audio_prompt_path=prompt_wav_path,
                 language_id=language or "id",
             )
-            ta.save(out_wav_path, wav_tensor.cpu(), model.sr)
+            tensor_cpu = wav_tensor.cpu()
+            try:
+                ta.save(out_wav_path, tensor_cpu, model.sr)
+            except Exception:
+                import soundfile as sf
+
+                sf.write(out_wav_path, tensor_cpu.squeeze().numpy(), model.sr)
         else:
             # Coqui XTTS-v2 fallback (supports 17 languages; uses 'en' if 'id' unsupported)
             xtts_lang = (

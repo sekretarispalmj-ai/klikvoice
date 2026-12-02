@@ -42,6 +42,7 @@ export function speakPreviewText(
         v.lang.toLowerCase().startsWith('id')
       );
       const pool = idVoices.length > 0 ? idVoices : voices;
+      let adjustedPitch = options?.pitch ?? 1.0;
       if (pool.length > 0) {
         if (options?.gender === 'Wanita') {
           const female = pool.find((v) =>
@@ -55,11 +56,15 @@ export function speakPreviewText(
             /male|pria|ardi|ardhi|andika|bayu|budi/i.test(v.name)
           );
           utterance.voice = male || pool[0];
+          if (!male) {
+            // Chrome Indonesia default voice is female; lower pitch for male fallback preview
+            adjustedPitch = Math.min(adjustedPitch, 0.72);
+          }
         }
       }
       utterance.lang = 'id-ID';
       utterance.rate = Math.min(2.0, Math.max(0.5, options?.rate ?? 1.0));
-      utterance.pitch = Math.min(2.0, Math.max(0.5, options?.pitch ?? 1.0));
+      utterance.pitch = Math.min(2.0, Math.max(0.5, adjustedPitch));
       utterance.onend = () => {
         options?.onEnd?.();
       };
