@@ -300,3 +300,42 @@ export async function synthesizeElevenLabsSpeech(params: {
     waveform: analyzed.waveform,
   };
 }
+
+export interface ElevenLabsVoiceOption {
+  voiceId: string;
+  name: string;
+  category: string;
+}
+
+/**
+ * Lists voices already available in the user's ElevenLabs account (works on Free plan too).
+ */
+export async function listElevenLabsVoices(
+  apiKey: string
+): Promise<ElevenLabsVoiceOption[]> {
+  const response = await fetch('https://api.elevenlabs.io/v1/voices', {
+    method: 'GET',
+    headers: {
+      'xi-api-key': apiKey,
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(
+      await parseElevenLabsError(response, 'Memuat daftar suara ElevenLabs')
+    );
+  }
+
+  const data = (await response.json()) as {
+    voices?: Array<{ voice_id?: string; name?: string; category?: string }>;
+  };
+  return (data.voices || [])
+    .filter((v): v is { voice_id: string; name?: string; category?: string } =>
+      Boolean(v.voice_id)
+    )
+    .map((v) => ({
+      voiceId: v.voice_id,
+      name: v.name || 'ElevenLabs Voice',
+      category: v.category || 'premade',
+    }));
+}

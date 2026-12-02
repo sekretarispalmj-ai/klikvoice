@@ -4,7 +4,9 @@ import { VoiceExpression } from '../types/voxmaster';
 import { SafeImage } from '../components/SafeImage';
 import { formatSupabaseError } from '../lib/supabaseService';
 import {
+  ElevenLabsVoiceOption,
   getVoiceCloneApiKey,
+  listElevenLabsVoices,
   synthesizeElevenLabsSpeech,
 } from '../lib/voiceCloneService';
 import {
@@ -61,6 +63,8 @@ export const StudioVoiceOverPage: React.FC = () => {
   const [isCloningExisting, setIsCloningExisting] = useState(false);
   const [showManualVoiceId, setShowManualVoiceId] = useState(false);
   const [manualVoiceIdInput, setManualVoiceIdInput] = useState('');
+  const [elVoicesList, setElVoicesList] = useState<ElevenLabsVoiceOption[]>([]);
+  const [loadingElVoices, setLoadingElVoices] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [resultTitle, setResultTitle] = useState('VO_Studio_Master');
@@ -241,14 +245,12 @@ export const StudioVoiceOverPage: React.FC = () => {
     }
   };
 
-  const handleLinkManualVoiceId = async () => {
+  const handleLinkManualVoiceId = async (overrideId?: string) => {
     if (!selectedVoice) return;
     setIsCloningExisting(true);
     try {
-      const updated = await linkExternalVoiceId(
-        selectedVoice.id,
-        manualVoiceIdInput
-      );
+      const targetId = (overrideId ?? manualVoiceIdInput).trim();
+      const updated = await linkExternalVoiceId(selectedVoice.id, targetId);
       setManualVoiceIdInput('');
       setShowManualVoiceId(false);
       showToast(
@@ -261,6 +263,29 @@ export const StudioVoiceOverPage: React.FC = () => {
       );
     } finally {
       setIsCloningExisting(false);
+    }
+  };
+
+  const handleLoadElevenLabsVoices = async () => {
+    const apiKey = getVoiceCloneApiKey();
+    if (!apiKey) {
+      showToast('Masukkan API Key ElevenLabs di Pengaturan terlebih dahulu.', 'error');
+      return;
+    }
+    setLoadingElVoices(true);
+    try {
+      const list = await listElevenLabsVoices(apiKey);
+      setElVoicesList(list);
+      if (list.length === 0) {
+        showToast('Tidak ada daftar suara ditemukan di akun ElevenLabs Anda.', 'info');
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal memuat suara ElevenLabs.',
+        'error'
+      );
+    } finally {
+      setLoadingElVoices(false);
     }
   };
 
@@ -695,22 +720,49 @@ export const StudioVoiceOverPage: React.FC = () => {
             </div>
 
             {getVoiceCloneApiKey() && showManualVoiceId && (
-              <div className="flex flex-col sm:flex-row gap-space-xs pt-space-xs border-t border-outline-variant/15">
-                <input
-                  type="text"
-                  value={manualVoiceIdInput}
-                  onChange={(e) => setManualVoiceIdInput(e.target.value)}
-                  placeholder="Tempel Voice ID dari elevenlabs.io (contoh: JBFqnCBsd6RMkjVDRZzb)"
-                  className="flex-1 rounded-xl bg-surface-container border border-outline-variant/25 px-space-md py-space-xs font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary"
-                />
-                <button
-                  type="button"
-                  disabled={isCloningExisting}
-                  onClick={handleLinkManualVoiceId}
-                  className="px-space-md py-space-xs rounded-xl bg-primary-container text-on-primary-container font-label-md text-label-md hover:opacity-95 disabled:opacity-60 transition-opacity shrink-0"
-                >
-                  Simpan Voice ID
-                </button>
+              <div className="flex flex-col gap-space-sm pt-space-xs border-t border-outline-variant/15">
+                <div className="flex flex-col sm:flex-row gap-space-xs">
+                  <input
+                    type="text"
+                    value={manualVoiceIdInput}
+                    onChange={(e) => setManualVoiceIdInput(e.target.value)}
+                    placeholder="Tempel Voice ID dari elevenlabs.io (contoh: JBFqnCBsd6RMkjVDRZzb)"
+                    className="flex-1 rounded-xl bg-surface-container border border-outline-variant/25 px-space-md py-space-xs font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    disabled={isCloningExisting}
+                    onClick={() => handleLinkManualVoiceId()}
+                    className="px-space-md py-space-xs rounded-xl bg-primary-container text-on-primary-container font-label-md text-label-md hover:opacity-95 disabled:opacity-60 transition-opacity shrink-0"
+                  >
+                    Simpan Voice ID
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingElVoices}
+                    onClick={handleLoadElevenLabsVoices}
+                    className="px-space-md py-space-xs rounded-xl border border-primary/40 text-primary font-label-sm text-label-sm hover:bg-primary/10 disabled:opacity-60 transition-colors shrink-0"
+                  >
+                    {loadingElVoices ? 'Memuat...' : 'Pilih Suara ElevenLabs'}
+                  </button>
+                </div>
+
+                {elVoicesList.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {elVoicesList.slice(0, 12).map((ev) => (
+                      <button
+                        key={ev.voiceId}
+                        type="button"
+                        disabled={isCloningExisting}
+                        onClick={() => handleLinkManualVoiceId(ev.voiceId)}
+                        className="px-2.5 py-1 rounded-lg bg-surface-container hover:bg-primary-container hover:text-on-primary-container text-on-surface text-label-sm font-label-sm border border-outline-variant/20 transition-colors"
+                        title={`Tautkan suara ${ev.name} (${ev.voiceId})`}
+                      >
+                        {ev.name} • {ev.category}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

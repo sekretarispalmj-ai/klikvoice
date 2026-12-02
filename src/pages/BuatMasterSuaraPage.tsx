@@ -247,8 +247,8 @@ export const BuatMasterSuaraPage: React.FC = () => {
       setProcessStep(0);
       if (created.cloneWarning) {
         showToast(
-          `Master "${created.name}" & MP3 tersimpan ke Supabase Storage. Catatan kloning AI: ${created.cloneWarning}`,
-          'error'
+          `Master "${created.name}" & MP3 berhasil disimpan ke Supabase! (${created.cloneWarning})`,
+          'info'
         );
       } else {
         showToast(
