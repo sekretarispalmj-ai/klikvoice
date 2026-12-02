@@ -15,7 +15,7 @@ import {
   VoiceMaster,
   VoiceOverItem,
 } from '../types/voxmaster';
-import { supabase } from '../lib/supabase';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
   deleteVoiceMasterInDb,
   deleteVoiceOverInDb,
@@ -224,6 +224,11 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   useEffect(() => {
+    if (!isSupabaseConfigured) {
+      setIsAuthLoading(false);
+      return;
+    }
+
     let mounted = true;
 
     supabase.auth
