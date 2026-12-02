@@ -2,6 +2,30 @@ import { VoiceExpression } from '../types/voxmaster';
 import { cleanScriptForSpeech } from '../utils/audioEngine';
 
 const STORAGE_KEY_API = 'klikvoice_elevenlabs_api_key';
+const STORAGE_KEY_CUSTOM_SERVER = 'klikvoice_custom_voice_server_url';
+
+export function getCustomVoiceServerUrl(): string {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_CUSTOM_SERVER);
+    if (saved && saved.trim()) return saved.trim().replace(/\/+$/, '');
+  } catch {
+    // ignore localStorage errors
+  }
+  return '';
+}
+
+export function setCustomVoiceServerUrl(url: string): void {
+  try {
+    const cleaned = url.trim().replace(/\/+$/, '');
+    if (cleaned) {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_SERVER, cleaned);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_CUSTOM_SERVER);
+    }
+  } catch {
+    // ignore
+  }
+}
 
 export function getVoiceCloneApiKey(): string {
   try {
@@ -338,4 +362,137 @@ export async function listElevenLabsVoices(
       name: v.name || 'ElevenLabs Voice',
       category: v.category || 'premade',
     }));
+}
+
+const TUNNEL_HEADERS: Record<string, string> = {
+  'ngrok-skip-browser-warning': 'true',
+};
+
+export async function testCustomVoiceServer(
+  serverUrl: string
+): Promise<{ ok: boolean; model: string; device?: string }> {
+  const base = serverUrl.trim().replace(/\/+$/, '');
+  if (!base) {
+    throw new Error('Masukkan URL server kloning terlebih dahulu.');
+  }
+
+  try {
+    const healthResp = await fetch(`${base}/health`, {
+      method: 'GET',
+      headers: TUNNEL_HEADERS,
+    });
+    if (healthResp.ok) {
+      const json = (await healthResp.json()) as {
+        ok?: boolean;
+        model?: string;
+        device?: string;
+      };
+      return {
+        ok: json.ok !== false,
+        model: json.model || 'KlikVoice Open-Source Clone Server',
+        device: json.device,
+      };
+    }
+
+    // Fallback check for standard daswer123/xtts-api-server
+    const speakersResp = await fetch(`${base}/speakers`, {
+      method: 'GET',
+      headers: TUNNEL_HEADERS,
+    });
+    if (speakersResp.ok) {
+      return { ok: true, model: 'xtts-api-server' };
+    }
+    throw new Error(`HTTP ${healthResp.status}`);
+  } catch (err) {
+    throw new Error(
+      `Tidak dapat terhubung ke ${base}: ${
+        err instanceof Error ? err.message : 'Koneksi gagal'
+      }`
+    );
+  }
+}
+
+export async function synthesizeWithCustomServer(params: {
+  serverUrl: string;
+  speakerAudioBlob?: Blob;
+  speakerName: string;
+  speakerFileName?: string;
+  text: string;
+  speed?: number;
+}): Promise<{ audioBlob: Blob; durationSec: number; waveform: number[] }> {
+  const base = params.serverUrl.trim().replace(/\/+$/, '');
+  const cleanedText = cleanScriptForSpeech(params.text);
+  if (!cleanedText) {
+    throw new Error('Naskah kosong.');
+  }
+
+  let audioBlob: Blob | null = null;
+
+  if (params.speakerAudioBlob) {
+    const formData = new FormData();
+    formData.append(
+      'speaker_audio',
+      params.speakerAudioBlob,
+      params.speakerFileName || `${params.speakerName.trim() || 'master'}.mp3`
+    );
+    formData.append('text', cleanedText);
+    formData.append('language', 'id');
+    formData.append('speed', String(params.speed ?? 1.0));
+
+    const cloneResp = await fetch(`${base}/clone_and_tts`, {
+      method: 'POST',
+      headers: TUNNEL_HEADERS,
+      body: formData,
+    });
+
+    if (cloneResp.ok) {
+      audioBlob = await cloneResp.blob();
+    } else if (cloneResp.status !== 404 && cloneResp.status !== 405) {
+      let detail = `HTTP ${cloneResp.status}`;
+      try {
+        const errJson = await cloneResp.json();
+        detail = errJson?.detail || errJson?.error || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(`Server Kloning Gratis gagal: ${detail}`);
+    }
+  }
+
+  // Fallback for standard daswer123/xtts-api-server using speaker file name
+  if (!audioBlob) {
+    const xttsResp = await fetch(`${base}/tts_to_audio/`, {
+      method: 'POST',
+      headers: {
+        ...TUNNEL_HEADERS,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: cleanedText,
+        speaker_wav: params.speakerName.trim(),
+        language: 'en',
+      }),
+    });
+
+    if (!xttsResp.ok) {
+      let detail = `HTTP ${xttsResp.status}`;
+      try {
+        const errJson = await xttsResp.json();
+        detail = errJson?.detail || detail;
+      } catch {
+        // ignore
+      }
+      throw new Error(
+        `Server XTTS gagal (${detail}). Pastikan server klikvoice_clone_server.py aktif atau file speaker tersedia di server.`
+      );
+    }
+    audioBlob = await xttsResp.blob();
+  }
+
+  const analyzed = await analyzeWaveform48FromBlob(audioBlob);
+  return {
+    audioBlob,
+    durationSec: analyzed.durationSec,
+    waveform: analyzed.waveform,
+  };
 }

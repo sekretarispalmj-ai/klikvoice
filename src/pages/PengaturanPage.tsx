@@ -3,7 +3,13 @@ import { useVoxMaster } from '../context/VoxMasterContext';
 import { USER_AVATAR_URL } from '../data/mockData';
 import { SafeImage } from '../components/SafeImage';
 import { formatSupabaseError } from '../lib/supabaseService';
-import { getVoiceCloneApiKey, setVoiceCloneApiKey } from '../lib/voiceCloneService';
+import {
+  getCustomVoiceServerUrl,
+  getVoiceCloneApiKey,
+  setCustomVoiceServerUrl,
+  setVoiceCloneApiKey,
+  testCustomVoiceServer,
+} from '../lib/voiceCloneService';
 
 export const PengaturanPage: React.FC = () => {
   const {
@@ -26,6 +32,11 @@ export const PengaturanPage: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [elevenLabsKey, setElevenLabsKey] = useState(() => getVoiceCloneApiKey());
   const [showApiKey, setShowApiKey] = useState(false);
+  const [customServerUrl, setCustomServerUrlState] = useState(() =>
+    getCustomVoiceServerUrl()
+  );
+  const [testingServer, setTestingServer] = useState(false);
+  const [serverStatusLabel, setServerStatusLabel] = useState<string>('');
 
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -489,6 +500,127 @@ export const PengaturanPage: React.FC = () => {
               <p className="font-label-sm text-label-sm text-on-surface-variant">
                 Disimpan secara lokal di browser (localStorage) dan tidak pernah diunggah ke repositori Git. Saat membuat API Key di ElevenLabs, aktifkan izin <strong className="text-on-surface">Voices (Read & Write)</strong> dan <strong className="text-on-surface">Text to Speech</strong> (atau pilih mode tanpa pembatasan izin).
               </p>
+            </div>
+          </div>
+
+          {/* Card 4: Server Kloning Suara Gratis (Open-Source PC / Google Colab) */}
+          <div className="rounded-xl bg-surface-container-low border border-outline-variant/15 p-space-lg flex flex-col gap-space-md">
+            <div className="flex items-start justify-between gap-space-md">
+              <div className="flex items-center gap-space-sm">
+                <span className="material-symbols-outlined text-tertiary text-title-lg">
+                  dns
+                </span>
+                <div>
+                  <h2 className="font-title-md text-title-md text-on-surface">
+                    Server Kloning Gratis — Chatterbox / XTTS-v2 (PC / Colab)
+                  </h2>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+                    Kloning langsung dari file MP3 Master Suara Anda tanpa langganan berbayar ElevenLabs. Jalankan skrip server di PC atau Google Colab gratis lalu masukkan URL-nya di sini.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full font-label-sm text-label-sm shrink-0 ${
+                  customServerUrl.trim()
+                    ? 'bg-tertiary/15 text-tertiary'
+                    : 'bg-surface-container-high text-on-surface-variant'
+                }`}
+              >
+                {serverStatusLabel || (customServerUrl.trim() ? 'Aktif' : 'Belum Diatur')}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-space-xs">
+              <label
+                htmlFor="custom-clone-server-url"
+                className="font-label-md text-label-md text-on-surface"
+              >
+                URL Server Kloning (Lokal / Cloudflare / Ngrok)
+              </label>
+              <div className="flex flex-col sm:flex-row gap-space-sm">
+                <input
+                  id="custom-clone-server-url"
+                  type="url"
+                  value={customServerUrl}
+                  onChange={(e) => {
+                    setCustomServerUrlState(e.target.value);
+                    setServerStatusLabel('');
+                  }}
+                  placeholder="http://localhost:8020 atau https://xxxx.trycloudflare.com"
+                  className="flex-1 rounded-xl bg-surface-container border border-outline-variant/25 px-space-md py-space-sm font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = customServerUrl.trim().replace(/\/+$/, '');
+                    setCustomVoiceServerUrl(trimmed);
+                    setCustomServerUrlState(trimmed);
+                    showToast(
+                      trimmed
+                        ? 'URL Server Kloning Gratis berhasil disimpan.'
+                        : 'URL Server Kloning Gratis dihapus.'
+                    );
+                  }}
+                  className="px-space-lg py-space-sm rounded-xl bg-gradient-to-r from-tertiary to-primary-container text-on-primary font-label-md text-label-md hover:opacity-95 transition-opacity shrink-0"
+                >
+                  Simpan URL
+                </button>
+                <button
+                  type="button"
+                  disabled={testingServer || !customServerUrl.trim()}
+                  onClick={async () => {
+                    const trimmed = customServerUrl.trim().replace(/\/+$/, '');
+                    setCustomVoiceServerUrl(trimmed);
+                    setCustomServerUrlState(trimmed);
+                    setTestingServer(true);
+                    try {
+                      const info = await testCustomVoiceServer(trimmed);
+                      setServerStatusLabel(`Terhubung (${info.model})`);
+                      showToast(
+                        `Server terhubung: ${info.model}${
+                          info.device ? ` (${info.device})` : ''
+                        }!`
+                      );
+                    } catch (err) {
+                      setServerStatusLabel('Gagal Terhubung');
+                      showToast(
+                        err instanceof Error ? err.message : 'Koneksi server gagal.',
+                        'error'
+                      );
+                    } finally {
+                      setTestingServer(false);
+                    }
+                  }}
+                  className="px-space-md py-space-sm rounded-xl border border-primary/40 text-primary hover:bg-primary/10 disabled:opacity-50 font-label-md text-label-md transition-colors shrink-0"
+                >
+                  {testingServer ? 'Menguji...' : 'Uji Koneksi'}
+                </button>
+                {customServerUrl.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomVoiceServerUrl('');
+                      setCustomServerUrlState('');
+                      setServerStatusLabel('');
+                      showToast('URL Server Kloning Gratis dihapus.');
+                    }}
+                    className="px-space-md py-space-sm rounded-xl border border-outline-variant/30 text-on-surface-variant hover:text-error hover:border-error/40 font-label-md text-label-md transition-colors shrink-0"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+              <div className="rounded-lg bg-surface-container p-space-sm border border-outline-variant/15 mt-space-xs">
+                <p className="font-label-sm text-label-sm text-on-surface mb-1">
+                  Cara menjalankan gratis di PC (Python) atau Google Colab (T4 GPU):
+                </p>
+                <code className="block text-[11px] leading-relaxed text-on-surface-variant font-mono break-all">
+                  pip install chatterbox-tts fastapi uvicorn python-multipart torchaudio &amp;&amp; python server/klikvoice_clone_server.py
+                </code>
+                <p className="font-label-sm text-label-sm text-on-surface-variant mt-1">
+                  Panduan lengkap Google Colab + tunnel HTTPS tersedia di file <strong className="text-on-surface">server/README.md</strong>.
+                </p>
+              </div>
             </div>
           </div>
         </div>

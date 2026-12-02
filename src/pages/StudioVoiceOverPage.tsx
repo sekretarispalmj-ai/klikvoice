@@ -2,12 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { VoiceExpression } from '../types/voxmaster';
 import { SafeImage } from '../components/SafeImage';
-import { formatSupabaseError } from '../lib/supabaseService';
+import {
+  BUCKET_SAMPLES,
+  formatSupabaseError,
+  resolveSignedAudioUrl,
+} from '../lib/supabaseService';
 import {
   ElevenLabsVoiceOption,
+  getCustomVoiceServerUrl,
   getVoiceCloneApiKey,
   listElevenLabsVoices,
   synthesizeElevenLabsSpeech,
+  synthesizeWithCustomServer,
 } from '../lib/voiceCloneService';
 import {
   createSynthesizedWavBlob,
@@ -289,6 +295,29 @@ export const StudioVoiceOverPage: React.FC = () => {
     }
   };
 
+  const applyGeneratedAudioResult = (
+    nextTitle: string,
+    res: { audioBlob: Blob; durationSec: number; waveform: number[] },
+    sourceLabel: string
+  ) => {
+    const objectUrl = URL.createObjectURL(res.audioBlob);
+    setGeneratedAudioBlob(res.audioBlob);
+    setGeneratedAudioUrl(objectUrl);
+    setResultTitle(nextTitle);
+    setResultDurationSec(Math.max(2, res.durationSec));
+    setCurrentSec(0);
+    setGeneratedAtLabel(sourceLabel);
+    setResultWaveform(res.waveform.length > 0 ? res.waveform : DEFAULT_WAVE_48);
+    setHasGenerated(true);
+    showToast(
+      `Naskah berhasil dibacakan dengan suara master "${selectedVoice?.name || 'Master'}"!`
+    );
+    resultSectionRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'nearest',
+    });
+  };
+
   const handleGenerate = async () => {
     if (!selectedVoice) {
       showToast(
@@ -320,9 +349,37 @@ export const StudioVoiceOverPage: React.FC = () => {
       .replace(/[^a-zA-Z0-9_]/g, '');
     const nextTitle = firstWords ? `VO_${firstWords}` : 'VO_Studio_Master';
 
+    const customServerUrl = getCustomVoiceServerUrl();
     const apiKey = getVoiceCloneApiKey();
 
     try {
+      if (customServerUrl && selectedVoice.audioUrl) {
+        const signedUrl = await resolveSignedAudioUrl(
+          BUCKET_SAMPLES,
+          selectedVoice.audioUrl
+        );
+        const speakerAudioBlob = signedUrl
+          ? await (await fetch(signedUrl)).blob()
+          : undefined;
+
+        const res = await synthesizeWithCustomServer({
+          serverUrl: customServerUrl,
+          speakerAudioBlob,
+          speakerName: selectedVoice.name,
+          speakerFileName:
+            selectedVoice.sourceFileName || `${selectedVoice.name}.mp3`,
+          text: studioParams.script,
+          speed: studioParams.speed,
+        });
+
+        applyGeneratedAudioResult(
+          nextTitle,
+          res,
+          'Baru saja • AI Voice Clone Gratis (Server Lokal/Colab)'
+        );
+        return;
+      }
+
       if (selectedVoice.externalVoiceId && apiKey) {
         const res = await synthesizeElevenLabsSpeech({
           apiKey,
@@ -332,22 +389,11 @@ export const StudioVoiceOverPage: React.FC = () => {
           depth: studioParams.depth,
         });
 
-        const objectUrl = URL.createObjectURL(res.audioBlob);
-        setGeneratedAudioBlob(res.audioBlob);
-        setGeneratedAudioUrl(objectUrl);
-        setResultTitle(nextTitle);
-        setResultDurationSec(Math.max(2, res.durationSec));
-        setCurrentSec(0);
-        setGeneratedAtLabel('Baru saja • Suara Kloning AI Asli');
-        setResultWaveform(res.waveform);
-        setHasGenerated(true);
-        showToast(
-          `Naskah berhasil dibacakan dengan suara master "${selectedVoice.name}"!`
+        applyGeneratedAudioResult(
+          nextTitle,
+          res,
+          'Baru saja • Suara Kloning AI Asli'
         );
-        resultSectionRef.current?.scrollIntoView({
-          behavior: 'smooth',
-          block: 'nearest',
-        });
         return;
       }
 
@@ -618,14 +664,16 @@ export const StudioVoiceOverPage: React.FC = () => {
                   <div className="flex items-center gap-space-xs flex-wrap">
                     <span
                       className={`px-2 py-0.5 rounded-full font-label-sm text-label-sm ${
-                        voice.externalVoiceId
+                        voice.externalVoiceId ||
+                        (getCustomVoiceServerUrl() && voice.audioUrl)
                           ? 'bg-tertiary/15 text-tertiary'
                           : idx === 0
                           ? 'bg-primary-container/30 text-primary'
                           : 'bg-surface-container-high text-on-surface-variant'
                       }`}
                     >
-                      {voice.externalVoiceId
+                      {voice.externalVoiceId ||
+                      (getCustomVoiceServerUrl() && voice.audioUrl)
                         ? 'AI Clone Aktif'
                         : voice.badges[1] || 'Sampel Tersimpan'}
                     </span>
@@ -669,7 +717,31 @@ export const StudioVoiceOverPage: React.FC = () => {
         </div>
         )}
 
-        {selectedVoice && !selectedVoice.externalVoiceId && (
+        {selectedVoice &&
+          getCustomVoiceServerUrl() &&
+          selectedVoice.audioUrl && (
+            <div className="rounded-xl border border-tertiary/30 bg-tertiary/10 px-space-md py-space-sm flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+              <div className="flex items-start sm:items-center gap-space-sm">
+                <span className="material-symbols-outlined text-tertiary text-title-md shrink-0">
+                  check_circle
+                </span>
+                <p className="font-body-sm text-body-sm text-on-surface">
+                  Server Kloning Gratis aktif — naskah di bawah akan langsung dibacakan memakai file MP3 master <strong>"{selectedVoice.name}"</strong> Anda.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('pengaturan')}
+                className="shrink-0 px-space-md py-space-xs rounded-xl border border-tertiary/40 text-tertiary font-label-sm text-label-sm hover:bg-tertiary/10 transition-colors"
+              >
+                Kelola Server
+              </button>
+            </div>
+          )}
+
+        {selectedVoice &&
+          !selectedVoice.externalVoiceId &&
+          !(getCustomVoiceServerUrl() && selectedVoice.audioUrl) && (
           <div className="rounded-xl border border-primary/25 bg-surface-container-low px-space-md py-space-sm flex flex-col gap-space-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
               <div className="flex items-start sm:items-center gap-space-sm">
@@ -679,14 +751,21 @@ export const StudioVoiceOverPage: React.FC = () => {
                 <p className="font-body-sm text-body-sm text-on-surface-variant">
                   {getVoiceCloneApiKey()
                     ? selectedVoice.audioUrl
-                      ? `Master "${selectedVoice.name}" sudah memiliki file MP3 di Supabase. Aktifkan AI Voice Cloning (butuh izin voices_write) atau tautkan Voice ID ElevenLabs.`
+                      ? `Master "${selectedVoice.name}" sudah memiliki file MP3 di Supabase. Gunakan Server Kloning Gratis (Pengaturan), tombol Pilih Suara ElevenLabs, atau ElevenLabs Starter.`
                       : `Unggah sampel MP3 di menu Buat Master Suara atau tautkan Voice ID dari akun ElevenLabs Anda.`
-                    : 'Mode saat ini memakai Preview Browser TTS. Masukkan API Key ElevenLabs di Pengaturan agar naskah dibaca dengan suara MP3 master Anda.'}
+                    : 'Mode saat ini memakai Preview Browser TTS. Atur Server Kloning Gratis (PC/Colab) atau API Key ElevenLabs di Pengaturan.'}
                 </p>
               </div>
               <div className="flex items-center gap-space-xs shrink-0 flex-wrap">
                 {getVoiceCloneApiKey() ? (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => navigate('pengaturan')}
+                      className="px-space-md py-space-xs rounded-xl bg-tertiary/15 text-tertiary font-label-md text-label-md hover:bg-tertiary/25 transition-colors"
+                    >
+                      Server Gratis
+                    </button>
                     {selectedVoice.audioUrl && (
                       <button
                         type="button"
@@ -696,7 +775,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                       >
                         {isCloningExisting
                           ? 'Mengkloning...'
-                          : 'Aktifkan Kloning Suara Asli'}
+                          : 'Aktifkan Kloning ElevenLabs'}
                       </button>
                     )}
                     <button
@@ -704,7 +783,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                       onClick={() => setShowManualVoiceId((v) => !v)}
                       className="px-space-md py-space-xs rounded-xl border border-outline-variant/30 text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm transition-colors"
                     >
-                      {showManualVoiceId ? 'Tutup' : 'Tempel Voice ID'}
+                      {showManualVoiceId ? 'Tutup' : 'Pilih / Tempel Voice ID'}
                     </button>
                   </>
                 ) : (
@@ -713,7 +792,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                     onClick={() => navigate('pengaturan')}
                     className="px-space-md py-space-xs rounded-xl border border-primary/40 text-primary font-label-md text-label-md hover:bg-primary/10 transition-colors"
                   >
-                    Atur API Key
+                    Atur Server Gratis / API Key
                   </button>
                 )}
               </div>
