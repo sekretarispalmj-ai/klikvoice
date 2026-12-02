@@ -575,12 +575,20 @@ export const PengaturanPage: React.FC = () => {
                     setTestingServer(true);
                     try {
                       const info = await testCustomVoiceServer(trimmed);
-                      setServerStatusLabel(`Terhubung (${info.model})`);
-                      showToast(
-                        `Server terhubung: ${info.model}${
-                          info.device ? ` (${info.device})` : ''
-                        }!`
-                      );
+                      if (info.ready === false) {
+                        setServerStatusLabel('Memuat Model AI...');
+                        showToast(
+                          'Server Colab terhubung, model AI sedang dimuat. Tunggu ~30 detik lalu klik Uji Koneksi lagi.',
+                          'info'
+                        );
+                      } else {
+                        setServerStatusLabel(`Terhubung (${info.model})`);
+                        showToast(
+                          `Server terhubung: ${info.model}${
+                            info.device ? ` (${info.device})` : ''
+                          }!`
+                        );
+                      }
                     } catch (err) {
                       setServerStatusLabel('Gagal Terhubung');
                       showToast(

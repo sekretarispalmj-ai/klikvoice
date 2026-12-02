@@ -364,31 +364,41 @@ export async function listElevenLabsVoices(
     }));
 }
 
-const TUNNEL_HEADERS: Record<string, string> = {
-  'ngrok-skip-browser-warning': 'true',
-};
+function getTunnelHeaders(baseUrl: string): Record<string, string> {
+  return baseUrl.toLowerCase().includes('ngrok')
+    ? { 'ngrok-skip-browser-warning': 'true' }
+    : {};
+}
 
 export async function testCustomVoiceServer(
   serverUrl: string
-): Promise<{ ok: boolean; model: string; device?: string }> {
+): Promise<{ ok: boolean; model: string; device?: string; ready?: boolean }> {
   const base = serverUrl.trim().replace(/\/+$/, '');
   if (!base) {
     throw new Error('Masukkan URL server kloning terlebih dahulu.');
   }
 
+  const headers = getTunnelHeaders(base);
+
   try {
     const healthResp = await fetch(`${base}/health`, {
       method: 'GET',
-      headers: TUNNEL_HEADERS,
+      headers,
     });
     if (healthResp.ok) {
       const json = (await healthResp.json()) as {
         ok?: boolean;
+        ready?: boolean;
+        error?: string | null;
         model?: string;
         device?: string;
       };
+      if (json.error) {
+        throw new Error(`Server AI gagal memuat model: ${json.error}`);
+      }
       return {
         ok: json.ok !== false,
+        ready: json.ready !== false,
         model: json.model || 'KlikVoice Open-Source Clone Server',
         device: json.device,
       };
@@ -397,18 +407,20 @@ export async function testCustomVoiceServer(
     // Fallback check for standard daswer123/xtts-api-server
     const speakersResp = await fetch(`${base}/speakers`, {
       method: 'GET',
-      headers: TUNNEL_HEADERS,
+      headers,
     });
     if (speakersResp.ok) {
-      return { ok: true, model: 'xtts-api-server' };
+      return { ok: true, ready: true, model: 'xtts-api-server' };
     }
     throw new Error(`HTTP ${healthResp.status}`);
   } catch (err) {
-    throw new Error(
-      `Tidak dapat terhubung ke ${base}: ${
-        err instanceof Error ? err.message : 'Koneksi gagal'
-      }`
-    );
+    const msg = err instanceof Error ? err.message : 'Koneksi gagal';
+    if (msg.toLowerCase().includes('failed to fetch')) {
+      throw new Error(
+        `Tidak dapat terhubung ke ${base}. Pastikan semua sel Google Colab sedang berjalan (jangan di-Stop) dan URL tunnel terbaru sudah disalin.`
+      );
+    }
+    throw new Error(`Tidak dapat terhubung ke ${base}: ${msg}`);
   }
 }
 
@@ -428,6 +440,8 @@ export async function synthesizeWithCustomServer(params: {
 
   let audioBlob: Blob | null = null;
 
+  const headers = getTunnelHeaders(base);
+
   if (params.speakerAudioBlob) {
     const formData = new FormData();
     formData.append(
@@ -441,7 +455,7 @@ export async function synthesizeWithCustomServer(params: {
 
     const cloneResp = await fetch(`${base}/clone_and_tts`, {
       method: 'POST',
-      headers: TUNNEL_HEADERS,
+      headers,
       body: formData,
     });
 
@@ -464,7 +478,7 @@ export async function synthesizeWithCustomServer(params: {
     const xttsResp = await fetch(`${base}/tts_to_audio/`, {
       method: 'POST',
       headers: {
-        ...TUNNEL_HEADERS,
+        ...headers,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
