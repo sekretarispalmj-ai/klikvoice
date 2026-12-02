@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { USER_AVATAR_URL } from '../data/mockData';
 import { SafeImage } from '../components/SafeImage';
+import { formatSupabaseError } from '../lib/supabaseService';
 
 export const PengaturanPage: React.FC = () => {
   const {
@@ -58,9 +59,7 @@ export const PengaturanPage: React.FC = () => {
       showToast('Perubahan pengaturan profil berhasil disimpan ke Supabase.');
     } catch (err) {
       showToast(
-        err instanceof Error
-          ? err.message
-          : 'Gagal menyimpan pengaturan profil.',
+        formatSupabaseError(err, 'Gagal menyimpan pengaturan profil.'),
         'error'
       );
     } finally {

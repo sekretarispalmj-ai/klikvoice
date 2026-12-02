@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { SafeImage } from '../components/SafeImage';
+import { formatSupabaseError } from '../lib/supabaseService';
 import {
   formatTimecode,
   speakPreviewText,
@@ -660,9 +661,10 @@ export const RiwayatHasilPage: React.FC = () => {
                               await deleteHistoryItem(item.id);
                             } catch (err) {
                               showToast(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Gagal menghapus riwayat.',
+                                formatSupabaseError(
+                                  err,
+                                  'Gagal menghapus riwayat.'
+                                ),
                                 'error'
                               );
                             }

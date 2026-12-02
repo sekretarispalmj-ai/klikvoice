@@ -22,6 +22,7 @@ import {
   fetchOrCreateProfile,
   fetchVoiceMasters,
   fetchVoiceOvers,
+  formatSupabaseError,
   insertVoiceMaster,
   insertVoiceOver,
   updateProfileInDb,
@@ -211,10 +212,10 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
               : loadedVoices[0]?.id || '',
         }));
       } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Gagal memuat data dari Supabase.';
+        const msg = formatSupabaseError(
+          err,
+          'Gagal memuat data dari Supabase.'
+        );
         showToast(msg, 'error');
       } finally {
         setIsDataLoading(false);
@@ -424,6 +425,10 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!sessionUser) {
         throw new Error('Silakan masuk terlebih dahulu.');
       }
+      if (profile.userId === '-') {
+        const ensuredProfile = await fetchOrCreateProfile(sessionUser);
+        setProfile(ensuredProfile);
+      }
       const created = await insertVoiceMaster(sessionUser.id, {
         name: input.name,
         description: input.description,
@@ -447,7 +452,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       }));
       return withLocalPreview;
     },
-    [sessionUser, voices.length]
+    [profile.userId, sessionUser, voices.length]
   );
 
   const deleteVoiceMaster = useCallback(
@@ -476,11 +481,15 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!sessionUser) {
         throw new Error('Silakan masuk terlebih dahulu.');
       }
+      if (profile.userId === '-') {
+        const ensuredProfile = await fetchOrCreateProfile(sessionUser);
+        setProfile(ensuredProfile);
+      }
       const created = await insertVoiceOver(sessionUser.id, item);
       setHistory((prev) => [created, ...prev]);
       return created;
     },
-    [sessionUser]
+    [profile.userId, sessionUser]
   );
 
   const deleteHistoryItem = useCallback(

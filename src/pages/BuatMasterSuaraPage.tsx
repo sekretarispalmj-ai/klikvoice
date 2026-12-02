@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { VoiceCategory } from '../types/voxmaster';
 import { formatTimecodePadded } from '../utils/audioEngine';
+import { formatSupabaseError } from '../lib/supabaseService';
 
 const CATEGORY_OPTIONS: Array<{ value: VoiceCategory; label: string }> = [
   { value: 'narasi-formal', label: 'Narasi Formal' },
@@ -42,6 +43,7 @@ export const BuatMasterSuaraPage: React.FC = () => {
   const [processStep, setProcessStep] = useState(0);
   const [nameError, setNameError] = useState(false);
   const [consentError, setConsentError] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -84,6 +86,7 @@ export const BuatMasterSuaraPage: React.FC = () => {
   const toggleRecording = async () => {
     if (isRecording) {
       stopRecordingCleanup();
+      setRecordSeconds((s) => Math.max(1, s));
       setSourceMode('record');
       showToast('Rekaman sampel suara tersimpan (48kHz).');
       return;
@@ -206,6 +209,7 @@ export const BuatMasterSuaraPage: React.FC = () => {
       stopRecordingCleanup();
     }
 
+    setSubmitError('');
     setIsProcessing(true);
     setProcessStep(1);
 
@@ -234,10 +238,11 @@ export const BuatMasterSuaraPage: React.FC = () => {
       } catch (err) {
         setIsProcessing(false);
         setProcessStep(0);
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Gagal menyimpan master suara ke Supabase.';
+        const msg = formatSupabaseError(
+          err,
+          'Gagal menyimpan master suara ke Supabase.'
+        );
+        setSubmitError(msg);
         showToast(msg, 'error');
       }
     }, 1500);
@@ -673,6 +678,21 @@ export const BuatMasterSuaraPage: React.FC = () => {
                   className="h-full bg-gradient-to-r from-primary-container to-tertiary transition-all duration-500"
                   style={{ width: `${Math.max(15, processStep * 33)}%` }}
                 />
+              </div>
+            </div>
+          )}
+
+          {/* Submit Error Banner */}
+          {submitError && (
+            <div className="p-space-md rounded-xl bg-error-container/30 border border-error/40 text-error flex items-start gap-space-sm font-body-sm text-body-sm">
+              <span className="material-symbols-outlined text-title-md shrink-0 mt-0.5">
+                error
+              </span>
+              <div className="flex flex-col gap-1">
+                <span className="font-label-md text-label-md">
+                  Gagal menyimpan ke Supabase
+                </span>
+                <span className="break-words">{submitError}</span>
               </div>
             </div>
           )}

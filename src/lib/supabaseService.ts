@@ -18,6 +18,26 @@ const CATEGORY_LABEL_MAP: Record<VoiceCategory, string> = {
 
 const DEFAULT_WAVE_14 = [35, 65, 85, 50, 95, 60, 40, 80, 60, 45, 75, 90, 45, 25];
 
+export function formatSupabaseError(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  if (typeof err === 'object' && err !== null) {
+    const e = err as {
+      message?: string;
+      details?: string;
+      hint?: string;
+      code?: string;
+    };
+    if (e.message) {
+      const code = e.code ? `[${e.code}] ` : '';
+      const extra = e.details ? ` — ${e.details}` : e.hint ? ` — ${e.hint}` : '';
+      return `${code}${e.message}${extra}`;
+    }
+  }
+  return fallback;
+}
+
 function formatDateIndo(iso?: string | null): string {
   if (!iso) return '-';
   const d = new Date(iso);

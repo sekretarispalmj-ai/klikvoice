@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { VoiceExpression } from '../types/voxmaster';
 import { SafeImage } from '../components/SafeImage';
+import { formatSupabaseError } from '../lib/supabaseService';
 import {
   formatTimecode,
   speakPreviewText,
@@ -243,9 +244,7 @@ export const StudioVoiceOverPage: React.FC = () => {
       showToast('Hasil voice over disimpan ke Supabase (Riwayat Hasil)!');
     } catch (err) {
       showToast(
-        err instanceof Error
-          ? err.message
-          : 'Gagal menyimpan hasil ke Supabase.',
+        formatSupabaseError(err, 'Gagal menyimpan hasil ke Supabase.'),
         'error'
       );
     } finally {

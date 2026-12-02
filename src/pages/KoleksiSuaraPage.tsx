@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { SafeImage } from '../components/SafeImage';
+import { formatSupabaseError } from '../lib/supabaseService';
 
 type VoiceFilter = 'all' | 'pria' | 'wanita' | 'formal' | 'santai';
 
@@ -277,9 +278,10 @@ export const KoleksiSuaraPage: React.FC = () => {
                                 await deleteVoiceMaster(voice.id);
                               } catch (err) {
                                 showToast(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Gagal menghapus master suara.',
+                                  formatSupabaseError(
+                                    err,
+                                    'Gagal menghapus master suara.'
+                                  ),
                                   'error'
                                 );
                               }
