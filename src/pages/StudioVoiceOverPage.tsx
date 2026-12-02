@@ -44,6 +44,7 @@ export const StudioVoiceOverPage: React.FC = () => {
     setStudioParams,
     addVoiceOverResult,
     cloneExistingVoiceMaster,
+    linkExternalVoiceId,
     playingId,
     playSample,
     stopPlayback,
@@ -58,6 +59,8 @@ export const StudioVoiceOverPage: React.FC = () => {
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [isCloningExisting, setIsCloningExisting] = useState(false);
+  const [showManualVoiceId, setShowManualVoiceId] = useState(false);
+  const [manualVoiceIdInput, setManualVoiceIdInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [resultTitle, setResultTitle] = useState('VO_Studio_Master');
@@ -231,6 +234,29 @@ export const StudioVoiceOverPage: React.FC = () => {
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : 'Gagal mengkloning master suara.',
+        'error'
+      );
+    } finally {
+      setIsCloningExisting(false);
+    }
+  };
+
+  const handleLinkManualVoiceId = async () => {
+    if (!selectedVoice) return;
+    setIsCloningExisting(true);
+    try {
+      const updated = await linkExternalVoiceId(
+        selectedVoice.id,
+        manualVoiceIdInput
+      );
+      setManualVoiceIdInput('');
+      setShowManualVoiceId(false);
+      showToast(
+        `ElevenLabs Voice ID berhasil ditautkan ke "${updated.name}"!`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal menautkan Voice ID.',
         'error'
       );
     } finally {
@@ -619,37 +645,74 @@ export const StudioVoiceOverPage: React.FC = () => {
         )}
 
         {selectedVoice && !selectedVoice.externalVoiceId && (
-          <div className="rounded-xl border border-primary/25 bg-surface-container-low px-space-md py-space-sm flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
-            <div className="flex items-start sm:items-center gap-space-sm">
-              <span className="material-symbols-outlined text-primary text-title-md shrink-0">
-                graphic_eq
-              </span>
-              <p className="font-body-sm text-body-sm text-on-surface-variant">
-                {getVoiceCloneApiKey()
-                  ? selectedVoice.audioUrl
-                    ? `Master "${selectedVoice.name}" sudah memiliki file MP3 di Supabase. Aktifkan AI Voice Cloning agar naskah dibacakan dengan suara aslinya.`
-                    : `Unggah sampel MP3 di menu Buat Master Suara untuk mengaktifkan kloning suara asli.`
-                  : 'Mode saat ini memakai Preview Browser TTS. Masukkan API Key ElevenLabs di Pengaturan agar naskah dibaca dengan suara MP3 master Anda.'}
-              </p>
+          <div className="rounded-xl border border-primary/25 bg-surface-container-low px-space-md py-space-sm flex flex-col gap-space-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+              <div className="flex items-start sm:items-center gap-space-sm">
+                <span className="material-symbols-outlined text-primary text-title-md shrink-0">
+                  graphic_eq
+                </span>
+                <p className="font-body-sm text-body-sm text-on-surface-variant">
+                  {getVoiceCloneApiKey()
+                    ? selectedVoice.audioUrl
+                      ? `Master "${selectedVoice.name}" sudah memiliki file MP3 di Supabase. Aktifkan AI Voice Cloning (butuh izin voices_write) atau tautkan Voice ID ElevenLabs.`
+                      : `Unggah sampel MP3 di menu Buat Master Suara atau tautkan Voice ID dari akun ElevenLabs Anda.`
+                    : 'Mode saat ini memakai Preview Browser TTS. Masukkan API Key ElevenLabs di Pengaturan agar naskah dibaca dengan suara MP3 master Anda.'}
+                </p>
+              </div>
+              <div className="flex items-center gap-space-xs shrink-0 flex-wrap">
+                {getVoiceCloneApiKey() ? (
+                  <>
+                    {selectedVoice.audioUrl && (
+                      <button
+                        type="button"
+                        disabled={isCloningExisting}
+                        onClick={handleCloneSelectedVoice}
+                        className="px-space-md py-space-xs rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label-md text-label-md hover:opacity-95 disabled:opacity-60 transition-opacity"
+                      >
+                        {isCloningExisting
+                          ? 'Mengkloning...'
+                          : 'Aktifkan Kloning Suara Asli'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowManualVoiceId((v) => !v)}
+                      className="px-space-md py-space-xs rounded-xl border border-outline-variant/30 text-on-surface-variant hover:text-on-surface font-label-sm text-label-sm transition-colors"
+                    >
+                      {showManualVoiceId ? 'Tutup' : 'Tempel Voice ID'}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigate('pengaturan')}
+                    className="px-space-md py-space-xs rounded-xl border border-primary/40 text-primary font-label-md text-label-md hover:bg-primary/10 transition-colors"
+                  >
+                    Atur API Key
+                  </button>
+                )}
+              </div>
             </div>
-            {getVoiceCloneApiKey() && selectedVoice.audioUrl ? (
-              <button
-                type="button"
-                disabled={isCloningExisting}
-                onClick={handleCloneSelectedVoice}
-                className="shrink-0 px-space-md py-space-xs rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label-md text-label-md hover:opacity-95 disabled:opacity-60 transition-opacity"
-              >
-                {isCloningExisting ? 'Mengkloning...' : 'Aktifkan Kloning Suara Asli'}
-              </button>
-            ) : !getVoiceCloneApiKey() ? (
-              <button
-                type="button"
-                onClick={() => navigate('pengaturan')}
-                className="shrink-0 px-space-md py-space-xs rounded-xl border border-primary/40 text-primary font-label-md text-label-md hover:bg-primary/10 transition-colors"
-              >
-                Atur API Key
-              </button>
-            ) : null}
+
+            {getVoiceCloneApiKey() && showManualVoiceId && (
+              <div className="flex flex-col sm:flex-row gap-space-xs pt-space-xs border-t border-outline-variant/15">
+                <input
+                  type="text"
+                  value={manualVoiceIdInput}
+                  onChange={(e) => setManualVoiceIdInput(e.target.value)}
+                  placeholder="Tempel Voice ID dari elevenlabs.io (contoh: JBFqnCBsd6RMkjVDRZzb)"
+                  className="flex-1 rounded-xl bg-surface-container border border-outline-variant/25 px-space-md py-space-xs font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                />
+                <button
+                  type="button"
+                  disabled={isCloningExisting}
+                  onClick={handleLinkManualVoiceId}
+                  className="px-space-md py-space-xs rounded-xl bg-primary-container text-on-primary-container font-label-md text-label-md hover:opacity-95 disabled:opacity-60 transition-opacity shrink-0"
+                >
+                  Simpan Voice ID
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

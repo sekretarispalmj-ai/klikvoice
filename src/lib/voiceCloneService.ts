@@ -156,6 +156,45 @@ export async function analyzeWaveform48FromBlob(
   }
 }
 
+async function parseElevenLabsError(
+  response: Response,
+  actionLabel: string
+): Promise<string> {
+  let rawDetail = `HTTP ${response.status}`;
+  try {
+    const errJson = await response.json();
+    rawDetail =
+      errJson?.detail?.message ||
+      (typeof errJson?.detail === 'string' ? errJson.detail : '') ||
+      errJson?.message ||
+      rawDetail;
+  } catch {
+    // ignore json parse failure
+  }
+
+  const lower = rawDetail.toLowerCase();
+  if (lower.includes('voices_write')) {
+    return `${actionLabel} gagal: API Key ElevenLabs Anda belum memiliki izin "Voices: Write" (voices_write). Buka elevenlabs.io → API Keys, buat/edit API Key dengan izin Voices (Read & Write) serta Text to Speech, atau pilih mode Full Access.`;
+  }
+  if (lower.includes('text_to_speech')) {
+    return `${actionLabel} gagal: API Key ElevenLabs belum memiliki izin "Text to Speech". Aktifkan izin tersebut pada pengaturan API Key di ElevenLabs.`;
+  }
+  if (
+    lower.includes('can_not_use_instant_voice_cloning') ||
+    lower.includes('instant voice cloning') ||
+    lower.includes('subscription')
+  ) {
+    return `${actionLabel} gagal: Akun ElevenLabs Anda belum mendukung Instant Voice Cloning via API (memerlukan paket Starter ke atas).`;
+  }
+  if (response.status === 401 || lower.includes('invalid api key')) {
+    return `${actionLabel} gagal: API Key ElevenLabs tidak valid atau sudah kedaluwarsa.`;
+  }
+  if (lower.includes('quota')) {
+    return `${actionLabel} gagal: Kuota kredit karakter ElevenLabs Anda telah habis.`;
+  }
+  return `${actionLabel} gagal: ${rawDetail}`;
+}
+
 /**
  * Creates a real Instant Voice Clone on ElevenLabs from the uploaded MP3/WAV file.
  */
@@ -184,18 +223,9 @@ export async function createElevenLabsVoiceClone(params: {
   });
 
   if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
-    try {
-      const errJson = await response.json();
-      detail =
-        errJson?.detail?.message ||
-        errJson?.detail ||
-        errJson?.message ||
-        detail;
-    } catch {
-      // ignore
-    }
-    throw new Error(`ElevenLabs Voice Cloning gagal: ${detail}`);
+    throw new Error(
+      await parseElevenLabsError(response, 'ElevenLabs Voice Cloning')
+    );
   }
 
   const data = (await response.json()) as { voice_id?: string };
@@ -259,18 +289,7 @@ export async function synthesizeElevenLabsSpeech(params: {
   );
 
   if (!response.ok) {
-    let detail = `HTTP ${response.status}`;
-    try {
-      const errJson = await response.json();
-      detail =
-        errJson?.detail?.message ||
-        errJson?.detail ||
-        errJson?.message ||
-        detail;
-    } catch {
-      // ignore
-    }
-    throw new Error(`Sintesis suara AI gagal: ${detail}`);
+    throw new Error(await parseElevenLabsError(response, 'Sintesis suara AI'));
   }
 
   const audioBlob = await response.blob();

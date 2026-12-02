@@ -81,8 +81,12 @@ interface VoxMasterContextValue {
     sourceFileSizeMb?: number;
     audioUrl?: string;
     audioBlob?: Blob;
-  }) => Promise<VoiceMaster>;
+  }) => Promise<VoiceMaster & { cloneWarning?: string }>;
   cloneExistingVoiceMaster: (voiceId: string) => Promise<VoiceMaster>;
+  linkExternalVoiceId: (
+    voiceId: string,
+    externalVoiceId: string
+  ) => Promise<VoiceMaster>;
   deleteVoiceMaster: (voiceId: string) => Promise<void>;
   addVoiceOverResult: (
     item: Omit<VoiceOverItem, 'id' | 'dateLabel' | 'timestampLabel' | 'status'>,
@@ -455,6 +459,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       let analyzedPitch: number | undefined;
       let externalVoiceId: string | undefined;
       let cloneProvider: 'elevenlabs' | 'local' = 'local';
+      let cloneWarning: string | undefined;
 
       if (input.audioBlob) {
         const analysis = await analyzeAudioBlob(input.audioBlob, input.gender);
@@ -474,15 +479,22 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
 
         const apiKey = getVoiceCloneApiKey();
         if (apiKey) {
-          const cloneRes = await createElevenLabsVoiceClone({
-            apiKey,
-            name: input.name,
-            description: input.description,
-            file: input.audioBlob,
-            fileName: uploadName,
-          });
-          externalVoiceId = cloneRes.voiceId;
-          cloneProvider = 'elevenlabs';
+          try {
+            const cloneRes = await createElevenLabsVoiceClone({
+              apiKey,
+              name: input.name,
+              description: input.description,
+              file: input.audioBlob,
+              fileName: uploadName,
+            });
+            externalVoiceId = cloneRes.voiceId;
+            cloneProvider = 'elevenlabs';
+          } catch (cloneErr) {
+            cloneWarning =
+              cloneErr instanceof Error
+                ? cloneErr.message
+                : 'Kloning ElevenLabs gagal, file MP3 tetap disimpan ke Supabase.';
+          }
         }
       }
 
@@ -503,9 +515,10 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
         accentIndex: voices.length,
       });
 
-      const withPreview: VoiceMaster = {
+      const withPreview: VoiceMaster & { cloneWarning?: string } = {
         ...created,
         audioUrl: created.audioUrl || input.audioUrl,
+        cloneWarning,
       };
       setVoices((prev) => [withPreview, ...prev]);
       setStudioParams((prev) => ({
@@ -564,6 +577,27 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       return updated;
     },
     [sessionUser, voices]
+  );
+
+  const linkExternalVoiceId = useCallback(
+    async (voiceId: string, externalVoiceId: string): Promise<VoiceMaster> => {
+      if (!sessionUser) {
+        throw new Error('Silakan masuk terlebih dahulu.');
+      }
+      const cleanedId = externalVoiceId.trim();
+      if (!cleanedId) {
+        throw new Error('Masukkan ElevenLabs Voice ID terlebih dahulu.');
+      }
+      const updated = await updateVoiceMasterClone(
+        sessionUser.id,
+        voiceId,
+        cleanedId,
+        'elevenlabs'
+      );
+      setVoices((prev) => prev.map((v) => (v.id === voiceId ? updated : v)));
+      return updated;
+    },
+    [sessionUser]
   );
 
   const deleteVoiceMaster = useCallback(
@@ -665,6 +699,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
         useVoiceInStudio,
         addVoiceMaster,
         cloneExistingVoiceMaster,
+        linkExternalVoiceId,
         deleteVoiceMaster,
         addVoiceOverResult,
         deleteHistoryItem,

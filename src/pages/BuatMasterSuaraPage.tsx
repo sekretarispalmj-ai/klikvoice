@@ -245,11 +245,18 @@ export const BuatMasterSuaraPage: React.FC = () => {
       setProcessStep(3);
       setIsProcessing(false);
       setProcessStep(0);
-      showToast(
-        created.externalVoiceId
-          ? `Master suara "${created.name}" berhasil dikloning & disimpan!`
-          : `Master suara "${created.name}" tersimpan ke Supabase Storage!`
-      );
+      if (created.cloneWarning) {
+        showToast(
+          `Master "${created.name}" & MP3 tersimpan ke Supabase Storage. Catatan kloning AI: ${created.cloneWarning}`,
+          'error'
+        );
+      } else {
+        showToast(
+          created.externalVoiceId
+            ? `Master suara "${created.name}" berhasil dikloning & disimpan!`
+            : `Master suara "${created.name}" tersimpan ke Supabase Storage!`
+        );
+      }
       navigate('koleksi-suara');
     } catch (err) {
       setIsProcessing(false);

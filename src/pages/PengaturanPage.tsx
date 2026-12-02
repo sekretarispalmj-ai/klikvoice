@@ -487,7 +487,7 @@ export const PengaturanPage: React.FC = () => {
                 )}
               </div>
               <p className="font-label-sm text-label-sm text-on-surface-variant">
-                Disimpan secara lokal di browser (localStorage) dan tidak pernah diunggah ke repositori Git.
+                Disimpan secara lokal di browser (localStorage) dan tidak pernah diunggah ke repositori Git. Saat membuat API Key di ElevenLabs, aktifkan izin <strong className="text-on-surface">Voices (Read & Write)</strong> dan <strong className="text-on-surface">Text to Speech</strong> (atau pilih mode tanpa pembatasan izin).
               </p>
             </div>
           </div>
