@@ -52,7 +52,7 @@ export function speakPreviewText(
           utterance.voice = female || pool[0];
         } else {
           const male = pool.find((v) =>
-            /male|pria|ardhi|andika/i.test(v.name)
+            /male|pria|ardi|ardhi|andika|bayu|budi/i.test(v.name)
           );
           utterance.voice = male || pool[0];
         }
