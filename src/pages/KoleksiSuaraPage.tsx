@@ -20,6 +20,24 @@ export const KoleksiSuaraPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<VoiceFilter>('all');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const handleDeleteVoice = async (voiceId: string) => {
+    setDeletingId(voiceId);
+    try {
+      await deleteVoiceMaster(voiceId);
+      setConfirmDeleteId(null);
+      setOpenMenuId(null);
+    } catch (err) {
+      showToast(
+        formatSupabaseError(err, 'Gagal menghapus master suara.'),
+        'error'
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const filteredVoices = useMemo(() => {
     return voices.filter((v) => {
@@ -269,31 +287,19 @@ export const KoleksiSuaraPage: React.FC = () => {
                           </span>
                           <span>Buka di Studio</span>
                         </button>
-                        {voice.isCustom && (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              setOpenMenuId(null);
-                              try {
-                                await deleteVoiceMaster(voice.id);
-                              } catch (err) {
-                                showToast(
-                                  formatSupabaseError(
-                                    err,
-                                    'Gagal menghapus master suara.'
-                                  ),
-                                  'error'
-                                );
-                              }
-                            }}
-                            className="w-full text-left px-3 py-2 rounded-lg text-label-md text-error hover:bg-error-container/30 flex items-center gap-2"
-                          >
-                            <span className="material-symbols-outlined text-body-lg">
-                              delete
-                            </span>
-                            <span>Hapus Suara</span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setConfirmDeleteId(voice.id);
+                          }}
+                          className="w-full text-left px-3 py-2 rounded-lg text-label-md text-error hover:bg-error-container/30 flex items-center gap-2"
+                        >
+                          <span className="material-symbols-outlined text-body-lg">
+                            delete
+                          </span>
+                          <span>Hapus Suara</span>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -358,43 +364,81 @@ export const KoleksiSuaraPage: React.FC = () => {
               </div>
 
               {/* Action Buttons Row */}
-              <div className="relative z-10 flex items-center gap-space-sm pt-space-xs">
-                <button
-                  type="button"
-                  onClick={() =>
-                    playSample(playId, voice.sampleText, {
-                      rate: voice.ratePreset,
-                      pitch: voice.pitchPreset,
-                      gender: voice.gender,
-                      audioUrl: voice.audioUrl,
-                      durationSec: voice.sampleDurationSec,
-                    })
-                  }
-                  className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl font-label-md text-label-md transition-colors ${
-                    isPlaying
-                      ? 'bg-tertiary text-on-tertiary'
-                      : 'bg-surface-container text-on-surface hover:bg-surface-container-high'
-                  }`}
-                >
-                  <span
-                    className="material-symbols-outlined text-body-lg"
-                    style={isPlaying ? { fontVariationSettings: "'FILL' 1" } : undefined}
+              {confirmDeleteId === voice.id ? (
+                <div className="relative z-10 flex items-center gap-space-sm pt-space-xs">
+                  <button
+                    type="button"
+                    disabled={deletingId === voice.id}
+                    onClick={() => handleDeleteVoice(voice.id)}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-error text-on-error font-label-md text-label-md hover:opacity-90 disabled:opacity-60 transition-all"
                   >
-                    {isPlaying ? 'pause' : 'play_arrow'}
-                  </span>
-                  <span>{isPlaying ? 'Jeda' : 'Putar Sampel'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => useVoiceInStudio(voice.id)}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-primary-container text-on-primary-container font-label-md text-label-md shadow-[0_2px_12px_rgba(124,58,237,0.35)] hover:shadow-[0_4px_16px_rgba(124,58,237,0.5)] transition-all"
-                >
-                  <span className="material-symbols-outlined text-body-lg">
-                    check_circle
-                  </span>
-                  <span>Gunakan Suara</span>
-                </button>
-              </div>
+                    <span className="material-symbols-outlined text-body-lg">
+                      delete_forever
+                    </span>
+                    <span>
+                      {deletingId === voice.id ? 'Menghapus...' : 'Konfirmasi Hapus'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingId === voice.id}
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="py-2.5 px-3 rounded-xl bg-surface-container text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high font-label-md text-label-md transition-colors"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <div className="relative z-10 flex items-center gap-space-sm pt-space-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      playSample(playId, voice.sampleText, {
+                        rate: voice.ratePreset,
+                        pitch: voice.pitchPreset,
+                        gender: voice.gender,
+                        audioUrl: voice.audioUrl,
+                        storageBucket: 'voice-samples',
+                        durationSec: voice.sampleDurationSec,
+                      })
+                    }
+                    className={`flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl font-label-md text-label-md transition-colors ${
+                      isPlaying
+                        ? 'bg-tertiary text-on-tertiary'
+                        : 'bg-surface-container text-on-surface hover:bg-surface-container-high'
+                    }`}
+                  >
+                    <span
+                      className="material-symbols-outlined text-body-lg"
+                      style={isPlaying ? { fontVariationSettings: "'FILL' 1" } : undefined}
+                    >
+                      {isPlaying ? 'pause' : 'play_arrow'}
+                    </span>
+                    <span>{isPlaying ? 'Jeda' : 'Putar Sampel'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => useVoiceInStudio(voice.id)}
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-primary-container text-on-primary-container font-label-md text-label-md shadow-[0_2px_12px_rgba(124,58,237,0.35)] hover:shadow-[0_4px_16px_rgba(124,58,237,0.5)] transition-all"
+                  >
+                    <span className="material-symbols-outlined text-body-lg">
+                      check_circle
+                    </span>
+                    <span>Gunakan Suara</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(voice.id)}
+                    title={`Hapus ${voice.name}`}
+                    aria-label={`Hapus ${voice.name}`}
+                    className="w-10 h-10 shrink-0 rounded-xl bg-surface-container text-error hover:bg-error-container/30 border border-outline-variant/15 flex items-center justify-center transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-body-lg">
+                      delete
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
           );
         })}
