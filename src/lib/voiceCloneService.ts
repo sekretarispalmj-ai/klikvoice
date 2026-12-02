@@ -1,0 +1,283 @@
+import { VoiceExpression } from '../types/voxmaster';
+import { cleanScriptForSpeech } from '../utils/audioEngine';
+
+const STORAGE_KEY_API = 'klikvoice_elevenlabs_api_key';
+
+export function getVoiceCloneApiKey(): string {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY_API);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {
+    // ignore localStorage errors
+  }
+  const envKey = (import.meta.env as Record<string, string | undefined>)
+    .VITE_ELEVENLABS_API_KEY;
+  return envKey?.trim() || '';
+}
+
+export function setVoiceCloneApiKey(apiKey: string): void {
+  try {
+    const cleaned = apiKey.trim();
+    if (cleaned) {
+      localStorage.setItem(STORAGE_KEY_API, cleaned);
+    } else {
+      localStorage.removeItem(STORAGE_KEY_API);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export interface AudioAnalysisResult {
+  durationSec: number;
+  waveform: number[];
+  pitchPreset: number;
+}
+
+/**
+ * Extracts real duration, 14-bar spectral waveform, and estimated pitch preset
+ * from an uploaded MP3/WAV file or recorded audio blob in the browser.
+ */
+export async function analyzeAudioBlob(
+  fileOrBlob: Blob,
+  fallbackGender: 'Pria' | 'Wanita'
+): Promise<AudioAnalysisResult> {
+  const defaultResult: AudioAnalysisResult = {
+    durationSec: 15,
+    waveform: [42, 68, 88, 54, 96, 64, 48, 86, 72, 52, 82, 92, 50, 30],
+    pitchPreset: fallbackGender === 'Wanita' ? 1.12 : 0.96,
+  };
+
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return defaultResult;
+
+    const ctx = new AudioCtx();
+    try {
+      const arrayBuf = await fileOrBlob.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+      const channelData = audioBuf.getChannelData(0);
+      const durationSec = Math.max(1, Math.round(audioBuf.duration));
+
+      // Compute 14-bar amplitude waveform
+      const bars = 14;
+      const blockSize = Math.max(1, Math.floor(channelData.length / bars));
+      const rawPeaks: number[] = [];
+      for (let i = 0; i < bars; i++) {
+        let sum = 0;
+        const start = i * blockSize;
+        const step = Math.max(1, Math.floor(blockSize / 200));
+        let count = 0;
+        for (let j = start; j < start + blockSize && j < channelData.length; j += step) {
+          sum += Math.abs(channelData[j]);
+          count++;
+        }
+        rawPeaks.push(count > 0 ? sum / count : 0.1);
+      }
+      const maxPeak = Math.max(...rawPeaks, 0.01);
+      const waveform = rawPeaks.map((p) =>
+        Math.max(18, Math.min(100, Math.round((p / maxPeak) * 100)))
+      );
+
+      // Estimate zero-crossing rate on a voiced segment for rough pitch guidance
+      const midStart = Math.floor(channelData.length * 0.2);
+      const segLen = Math.min(audioBuf.sampleRate * 2, channelData.length - midStart);
+      let crossings = 0;
+      for (let i = midStart + 1; i < midStart + segLen; i++) {
+        if (
+          (channelData[i - 1] >= 0 && channelData[i] < 0) ||
+          (channelData[i - 1] < 0 && channelData[i] >= 0)
+        ) {
+          crossings++;
+        }
+      }
+      const zcrHz = segLen > 0 ? (crossings / 2) / (segLen / audioBuf.sampleRate) : 160;
+      // Map typical fundamental/ZCR range smoothly into 0.80 - 1.25 browser pitch factor
+      const normalized = Math.max(0.82, Math.min(1.22, 0.85 + (zcrHz - 110) / 1400));
+
+      return {
+        durationSec,
+        waveform,
+        pitchPreset: Number(normalized.toFixed(2)),
+      };
+    } finally {
+      ctx.close().catch(() => {});
+    }
+  } catch {
+    return defaultResult;
+  }
+}
+
+export async function analyzeWaveform48FromBlob(
+  blob: Blob
+): Promise<{ durationSec: number; waveform: number[] }> {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) {
+      return { durationSec: 6, waveform: [] };
+    }
+    const ctx = new AudioCtx();
+    try {
+      const arrayBuf = await blob.arrayBuffer();
+      const audioBuf = await ctx.decodeAudioData(arrayBuf.slice(0));
+      const channelData = audioBuf.getChannelData(0);
+      const bars = 48;
+      const blockSize = Math.max(1, Math.floor(channelData.length / bars));
+      const peaks: number[] = [];
+      for (let i = 0; i < bars; i++) {
+        let sum = 0;
+        const start = i * blockSize;
+        const step = Math.max(1, Math.floor(blockSize / 120));
+        let count = 0;
+        for (let j = start; j < start + blockSize && j < channelData.length; j += step) {
+          sum += Math.abs(channelData[j]);
+          count++;
+        }
+        peaks.push(count > 0 ? sum / count : 0.1);
+      }
+      const maxPeak = Math.max(...peaks, 0.01);
+      return {
+        durationSec: Math.max(1, Math.round(audioBuf.duration)),
+        waveform: peaks.map((p) =>
+          Math.max(16, Math.min(100, Math.round((p / maxPeak) * 100)))
+        ),
+      };
+    } finally {
+      ctx.close().catch(() => {});
+    }
+  } catch {
+    return { durationSec: 6, waveform: [] };
+  }
+}
+
+/**
+ * Creates a real Instant Voice Clone on ElevenLabs from the uploaded MP3/WAV file.
+ */
+export async function createElevenLabsVoiceClone(params: {
+  apiKey: string;
+  name: string;
+  description?: string;
+  file: Blob;
+  fileName: string;
+}): Promise<{ voiceId: string }> {
+  const formData = new FormData();
+  formData.append('name', `KlikVoice - ${params.name.trim()}`);
+  formData.append(
+    'description',
+    params.description?.trim() || 'Master suara KlikVoice AI Studio'
+  );
+  formData.append('remove_background_noise', 'true');
+  formData.append('files', params.file, params.fileName);
+
+  const response = await fetch('https://api.elevenlabs.io/v1/voices/add', {
+    method: 'POST',
+    headers: {
+      'xi-api-key': params.apiKey,
+    },
+    body: formData,
+  });
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errJson = await response.json();
+      detail =
+        errJson?.detail?.message ||
+        errJson?.detail ||
+        errJson?.message ||
+        detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(`ElevenLabs Voice Cloning gagal: ${detail}`);
+  }
+
+  const data = (await response.json()) as { voice_id?: string };
+  if (!data.voice_id) {
+    throw new Error('ElevenLabs tidak mengembalikan voice_id.');
+  }
+  return { voiceId: data.voice_id };
+}
+
+/**
+ * Generates real spoken MP3 audio using the cloned ElevenLabs voice_id.
+ */
+export async function synthesizeElevenLabsSpeech(params: {
+  apiKey: string;
+  voiceId: string;
+  text: string;
+  emotion: VoiceExpression;
+  depth: number;
+}): Promise<{ audioBlob: Blob; durationSec: number; waveform: number[] }> {
+  const cleanedText = cleanScriptForSpeech(params.text);
+  if (!cleanedText) {
+    throw new Error('Naskah kosong.');
+  }
+
+  const stabilityMap: Record<VoiceExpression, number> = {
+    formal: 0.72,
+    ramah: 0.52,
+    santai: 0.45,
+    dramatis: 0.3,
+  };
+
+  const styleMap: Record<VoiceExpression, number> = {
+    formal: 0.15,
+    ramah: 0.35,
+    santai: 0.25,
+    dramatis: 0.65,
+  };
+
+  const response = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
+      params.voiceId
+    )}`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': params.apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'audio/mpeg',
+      },
+      body: JSON.stringify({
+        text: cleanedText,
+        model_id: 'eleven_multilingual_v2',
+        voice_settings: {
+          stability: stabilityMap[params.emotion] ?? 0.55,
+          similarity_boost: Math.min(0.95, 0.72 + params.depth * 0.04),
+          style: styleMap[params.emotion] ?? 0.25,
+          use_speaker_boost: true,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errJson = await response.json();
+      detail =
+        errJson?.detail?.message ||
+        errJson?.detail ||
+        errJson?.message ||
+        detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(`Sintesis suara AI gagal: ${detail}`);
+  }
+
+  const audioBlob = await response.blob();
+  const analyzed = await analyzeWaveform48FromBlob(audioBlob);
+  return {
+    audioBlob,
+    durationSec: analyzed.durationSec,
+    waveform: analyzed.waveform,
+  };
+}

@@ -3,6 +3,7 @@ import { useVoxMaster } from '../context/VoxMasterContext';
 import { USER_AVATAR_URL } from '../data/mockData';
 import { SafeImage } from '../components/SafeImage';
 import { formatSupabaseError } from '../lib/supabaseService';
+import { getVoiceCloneApiKey, setVoiceCloneApiKey } from '../lib/voiceCloneService';
 
 export const PengaturanPage: React.FC = () => {
   const {
@@ -23,6 +24,8 @@ export const PengaturanPage: React.FC = () => {
   const [avatarPreview, setAvatarPreview] = useState(profile.avatarUrl);
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [elevenLabsKey, setElevenLabsKey] = useState(() => getVoiceCloneApiKey());
+  const [showApiKey, setShowApiKey] = useState(false);
 
   const fileRef = useRef<HTMLInputElement | null>(null);
 
@@ -395,6 +398,97 @@ export const PengaturanPage: React.FC = () => {
                   </label>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Card 3: Mesin AI Voice Cloning (ElevenLabs) */}
+          <div className="rounded-xl bg-surface-container-low border border-outline-variant/15 p-space-lg flex flex-col gap-space-md">
+            <div className="flex items-start justify-between gap-space-md">
+              <div className="flex items-center gap-space-sm">
+                <span className="material-symbols-outlined text-primary text-title-lg">
+                  record_voice_over
+                </span>
+                <div>
+                  <h2 className="font-title-md text-title-md text-on-surface">
+                    Mesin AI Voice Cloning (ElevenLabs)
+                  </h2>
+                  <p className="font-body-sm text-body-sm text-on-surface-variant mt-0.5">
+                    Diperlukan agar naskah di Studio Voice Over dibacakan menggunakan timbre suara MP3 master Anda secara nyata.
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-full font-label-sm text-label-sm shrink-0 ${
+                  elevenLabsKey.trim()
+                    ? 'bg-tertiary/15 text-tertiary'
+                    : 'bg-surface-container-high text-on-surface-variant'
+                }`}
+              >
+                {elevenLabsKey.trim() ? 'Aktif' : 'Belum Diatur'}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-space-xs">
+              <label
+                htmlFor="elevenlabs-api-key"
+                className="font-label-md text-label-md text-on-surface"
+              >
+                ElevenLabs API Key
+              </label>
+              <div className="flex flex-col sm:flex-row gap-space-sm">
+                <div className="relative flex-1">
+                  <input
+                    id="elevenlabs-api-key"
+                    type={showApiKey ? 'text' : 'password'}
+                    value={elevenLabsKey}
+                    onChange={(e) => setElevenLabsKey(e.target.value)}
+                    placeholder="sk_..."
+                    className="w-full rounded-xl bg-surface-container border border-outline-variant/25 px-space-md py-space-sm pr-10 font-body-sm text-body-sm text-on-surface focus:outline-none focus:border-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
+                    aria-label={showApiKey ? 'Sembunyikan API Key' : 'Tampilkan API Key'}
+                  >
+                    <span className="material-symbols-outlined text-title-sm">
+                      {showApiKey ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const trimmed = elevenLabsKey.trim();
+                    setVoiceCloneApiKey(trimmed);
+                    setElevenLabsKey(trimmed);
+                    showToast(
+                      trimmed
+                        ? 'API Key ElevenLabs berhasil disimpan di browser Anda.'
+                        : 'API Key ElevenLabs dihapus.'
+                    );
+                  }}
+                  className="px-space-lg py-space-sm rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label-md text-label-md hover:opacity-95 transition-opacity shrink-0"
+                >
+                  Simpan API Key
+                </button>
+                {elevenLabsKey.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVoiceCloneApiKey('');
+                      setElevenLabsKey('');
+                      showToast('API Key ElevenLabs dihapus.');
+                    }}
+                    className="px-space-md py-space-sm rounded-xl border border-outline-variant/30 text-on-surface-variant hover:text-error hover:border-error/40 font-label-md text-label-md transition-colors shrink-0"
+                  >
+                    Hapus
+                  </button>
+                )}
+              </div>
+              <p className="font-label-sm text-label-sm text-on-surface-variant">
+                Disimpan secara lokal di browser (localStorage) dan tidak pernah diunggah ke repositori Git.
+              </p>
             </div>
           </div>
         </div>

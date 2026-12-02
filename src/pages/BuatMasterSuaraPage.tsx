@@ -31,10 +31,12 @@ export const BuatMasterSuaraPage: React.FC = () => {
     25, 45, 20, 50, 35, 65, 25, 45, 20, 35, 25, 45,
   ]);
   const [recordedUrl, setRecordedUrl] = useState<string | undefined>(undefined);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [uploadedFile, setUploadedFile] = useState<{
     name: string;
     sizeMb: string;
     url: string;
+    file: File;
   } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -94,6 +96,7 @@ export const BuatMasterSuaraPage: React.FC = () => {
 
     setRecordSeconds(0);
     setRecordedUrl(undefined);
+    setRecordedBlob(null);
     setSourceMode('record');
     chunksRef.current = [];
 
@@ -114,6 +117,7 @@ export const BuatMasterSuaraPage: React.FC = () => {
           if (chunksRef.current.length > 0) {
             const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
             const url = URL.createObjectURL(blob);
+            setRecordedBlob(blob);
             setRecordedUrl(url);
           }
         };
@@ -170,12 +174,13 @@ export const BuatMasterSuaraPage: React.FC = () => {
       name: file.name,
       sizeMb: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
       url,
+      file,
     });
     setSourceMode('upload');
     showToast(`File "${file.name}" siap diproses.`);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!voiceName.trim()) {
       setNameError(true);
       showToast('Masukkan nama master suara terlebih dahulu.', 'error');
@@ -207,52 +212,62 @@ export const BuatMasterSuaraPage: React.FC = () => {
 
     if (isRecording) {
       stopRecordingCleanup();
+      await new Promise((r) => setTimeout(r, 250));
     }
 
     setSubmitError('');
     setIsProcessing(true);
     setProcessStep(1);
 
-    setTimeout(() => setProcessStep(2), 500);
-    setTimeout(() => setProcessStep(3), 1000);
-    setTimeout(async () => {
-      try {
-        const sizeNum = uploadedFile
-          ? Number.parseFloat(uploadedFile.sizeMb)
-          : undefined;
-        const created = await addVoiceMaster({
-          name: voiceName,
-          description: voiceDesc,
-          category,
-          gender: voiceGender,
-          durationSec: sourceMode === 'record' ? Math.max(12, recordSeconds) : 24,
-          sourceType: sourceMode === 'upload' ? 'upload' : 'record',
-          sourceFileName: uploadedFile?.name,
-          sourceFileSizeMb: Number.isFinite(sizeNum) ? sizeNum : undefined,
-          audioUrl: sourceMode === 'upload' ? uploadedFile?.url : recordedUrl,
-        });
-        setIsProcessing(false);
-        setProcessStep(0);
-        showToast(`Master suara "${created.name}" berhasil disimpan ke Supabase!`);
-        navigate('koleksi-suara');
-      } catch (err) {
-        setIsProcessing(false);
-        setProcessStep(0);
-        const msg = formatSupabaseError(
-          err,
-          'Gagal menyimpan master suara ke Supabase.'
-        );
-        setSubmitError(msg);
-        showToast(msg, 'error');
-      }
-    }, 1500);
+    try {
+      const sizeNum = uploadedFile
+        ? Number.parseFloat(uploadedFile.sizeMb)
+        : undefined;
+      const audioBlob =
+        sourceMode === 'upload'
+          ? uploadedFile?.file
+          : recordedBlob || undefined;
+
+      setProcessStep(2);
+      const created = await addVoiceMaster({
+        name: voiceName,
+        description: voiceDesc,
+        category,
+        gender: voiceGender,
+        durationSec: sourceMode === 'record' ? Math.max(12, recordSeconds) : 24,
+        sourceType: sourceMode === 'upload' ? 'upload' : 'record',
+        sourceFileName: uploadedFile?.name,
+        sourceFileSizeMb: Number.isFinite(sizeNum) ? sizeNum : undefined,
+        audioUrl: sourceMode === 'upload' ? uploadedFile?.url : recordedUrl,
+        audioBlob,
+      });
+
+      setProcessStep(3);
+      setIsProcessing(false);
+      setProcessStep(0);
+      showToast(
+        created.externalVoiceId
+          ? `Master suara "${created.name}" berhasil dikloning & disimpan!`
+          : `Master suara "${created.name}" tersimpan ke Supabase Storage!`
+      );
+      navigate('koleksi-suara');
+    } catch (err) {
+      setIsProcessing(false);
+      setProcessStep(0);
+      const msg = formatSupabaseError(
+        err,
+        'Gagal menyimpan master suara ke Supabase.'
+      );
+      setSubmitError(msg);
+      showToast(msg, 'error');
+    }
   };
 
   const processLabels = [
     'Menyiapkan pipeline neural...',
-    'Mengekstrak sidik akustik & intonasi 48kHz...',
-    'Melatih model kloning suara AI Zero-Shot...',
-    'Menyimpan master suara terenkripsi...',
+    'Menganalisis file audio & mengunggah ke Supabase Storage...',
+    'Melatih model kloning suara & menyimpan ke database...',
+    'Master suara siap digunakan!',
   ];
 
   return (

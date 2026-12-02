@@ -17,6 +17,8 @@ import {
 } from '../types/voxmaster';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
+  BUCKET_OUTPUTS,
+  BUCKET_SAMPLES,
   deleteVoiceMasterInDb,
   deleteVoiceOverInDb,
   fetchOrCreateProfile,
@@ -25,8 +27,16 @@ import {
   formatSupabaseError,
   insertVoiceMaster,
   insertVoiceOver,
+  resolveSignedAudioUrl,
   updateProfileInDb,
+  updateVoiceMasterClone,
+  uploadAudioToStorage,
 } from '../lib/supabaseService';
+import {
+  analyzeAudioBlob,
+  createElevenLabsVoiceClone,
+  getVoiceCloneApiKey,
+} from '../lib/voiceCloneService';
 import { speakPreviewText, stopSpeechPreview } from '../utils/audioEngine';
 
 interface ToastState {
@@ -70,10 +80,13 @@ interface VoxMasterContextValue {
     sourceFileName?: string;
     sourceFileSizeMb?: number;
     audioUrl?: string;
+    audioBlob?: Blob;
   }) => Promise<VoiceMaster>;
+  cloneExistingVoiceMaster: (voiceId: string) => Promise<VoiceMaster>;
   deleteVoiceMaster: (voiceId: string) => Promise<void>;
   addVoiceOverResult: (
-    item: Omit<VoiceOverItem, 'id' | 'dateLabel' | 'timestampLabel' | 'status'>
+    item: Omit<VoiceOverItem, 'id' | 'dateLabel' | 'timestampLabel' | 'status'>,
+    audioBlob?: Blob
   ) => Promise<VoiceOverItem>;
   deleteHistoryItem: (id: string) => Promise<void>;
   updateProfile: (next: Partial<UserProfile>) => Promise<void>;
@@ -86,6 +99,7 @@ interface VoxMasterContextValue {
       pitch?: number;
       gender?: 'Pria' | 'Wanita';
       audioUrl?: string;
+      storageBucket?: 'voice-samples' | 'voice-outputs';
       durationSec?: number;
     }
   ) => void;
@@ -327,7 +341,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [stopPlayback, showToast]);
 
   const playSample = useCallback(
-    (
+    async (
       id: string,
       text: string,
       options?: {
@@ -335,6 +349,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
         pitch?: number;
         gender?: 'Pria' | 'Wanita';
         audioUrl?: string;
+        storageBucket?: 'voice-samples' | 'voice-outputs';
         durationSec?: number;
       }
     ) => {
@@ -346,26 +361,29 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       setPlayingId(id);
 
       if (options?.audioUrl) {
-        const audio = new Audio(options.audioUrl);
-        audioRef.current = audio;
-        audio.playbackRate = options.rate ?? 1.0;
-        audio.onended = () => {
-          setPlayingId(null);
-          audioRef.current = null;
-        };
-        audio.onerror = () => {
-          setPlayingId(null);
-          audioRef.current = null;
-        };
-        audio.play().catch(() => {
-          speakPreviewText(text, {
-            rate: options?.rate,
-            pitch: options?.pitch,
-            gender: options?.gender,
-            onEnd: () => setPlayingId(null),
-          });
-        });
-        return;
+        const bucket =
+          options.storageBucket ||
+          (id.includes('hist') ? BUCKET_OUTPUTS : BUCKET_SAMPLES);
+        const resolvedUrl = await resolveSignedAudioUrl(bucket, options.audioUrl);
+        if (resolvedUrl) {
+          const audio = new Audio(resolvedUrl);
+          audioRef.current = audio;
+          audio.playbackRate = options.rate ?? 1.0;
+          audio.onended = () => {
+            setPlayingId(null);
+            audioRef.current = null;
+          };
+          audio.onerror = () => {
+            setPlayingId(null);
+            audioRef.current = null;
+          };
+          try {
+            await audio.play();
+            return;
+          } catch {
+            // fallback to speechSynthesis if browser blocks audio
+          }
+        }
       }
 
       speakPreviewText(text, {
@@ -421,6 +439,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       sourceFileName?: string;
       sourceFileSizeMb?: number;
       audioUrl?: string;
+      audioBlob?: Blob;
     }): Promise<VoiceMaster> => {
       if (!sessionUser) {
         throw new Error('Silakan masuk terlebih dahulu.');
@@ -429,36 +448,129 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
         const ensuredProfile = await fetchOrCreateProfile(sessionUser);
         setProfile(ensuredProfile);
       }
+
+      let sampleAudioPath: string | undefined;
+      let analyzedDuration = input.durationSec;
+      let analyzedWaveform: number[] | undefined;
+      let analyzedPitch: number | undefined;
+      let externalVoiceId: string | undefined;
+      let cloneProvider: 'elevenlabs' | 'local' = 'local';
+
+      if (input.audioBlob) {
+        const analysis = await analyzeAudioBlob(input.audioBlob, input.gender);
+        analyzedDuration = analysis.durationSec || input.durationSec;
+        analyzedWaveform = analysis.waveform;
+        analyzedPitch = analysis.pitchPreset;
+
+        const uploadName =
+          input.sourceFileName ||
+          `${input.name.trim().replace(/\s+/g, '_')}.webm`;
+        sampleAudioPath = await uploadAudioToStorage(
+          BUCKET_SAMPLES,
+          sessionUser.id,
+          input.audioBlob,
+          uploadName
+        );
+
+        const apiKey = getVoiceCloneApiKey();
+        if (apiKey) {
+          const cloneRes = await createElevenLabsVoiceClone({
+            apiKey,
+            name: input.name,
+            description: input.description,
+            file: input.audioBlob,
+            fileName: uploadName,
+          });
+          externalVoiceId = cloneRes.voiceId;
+          cloneProvider = 'elevenlabs';
+        }
+      }
+
       const created = await insertVoiceMaster(sessionUser.id, {
         name: input.name,
         description: input.description,
         category: input.category,
         gender: input.gender,
-        durationSec: input.durationSec,
+        durationSec: analyzedDuration,
         sourceType: input.sourceType,
         sourceFileName: input.sourceFileName,
         sourceFileSizeMb: input.sourceFileSizeMb,
+        sampleAudioPath,
+        waveform: analyzedWaveform,
+        pitchPreset: analyzedPitch,
+        externalVoiceId,
+        cloneProvider,
         accentIndex: voices.length,
       });
 
-      const withLocalPreview: VoiceMaster = {
+      const withPreview: VoiceMaster = {
         ...created,
-        audioUrl: input.audioUrl || created.audioUrl,
+        audioUrl: created.audioUrl || input.audioUrl,
       };
-      setVoices((prev) => [withLocalPreview, ...prev]);
+      setVoices((prev) => [withPreview, ...prev]);
       setStudioParams((prev) => ({
         ...prev,
-        voiceId: prev.voiceId || withLocalPreview.id,
+        voiceId: withPreview.id,
       }));
-      return withLocalPreview;
+      return withPreview;
     },
     [profile.userId, sessionUser, voices.length]
+  );
+
+  const cloneExistingVoiceMaster = useCallback(
+    async (voiceId: string): Promise<VoiceMaster> => {
+      if (!sessionUser) {
+        throw new Error('Silakan masuk terlebih dahulu.');
+      }
+      const apiKey = getVoiceCloneApiKey();
+      if (!apiKey) {
+        throw new Error(
+          'API Key ElevenLabs belum diisi. Masukkan di menu Pengaturan → Mesin AI Voice Cloning.'
+        );
+      }
+      const voice = voices.find((v) => v.id === voiceId);
+      if (!voice) {
+        throw new Error('Master suara tidak ditemukan.');
+      }
+      if (!voice.audioUrl) {
+        throw new Error(
+          'Master suara ini belum memiliki file MP3/WAV di Supabase Storage. Buat master baru dengan unggah MP3.'
+        );
+      }
+
+      const signedUrl = await resolveSignedAudioUrl(BUCKET_SAMPLES, voice.audioUrl);
+      if (!signedUrl) {
+        throw new Error('Gagal mengambil file audio sampel dari Supabase Storage.');
+      }
+      const resp = await fetch(signedUrl);
+      if (!resp.ok) {
+        throw new Error('Gagal mengunduh file audio sampel untuk dikloning.');
+      }
+      const blob = await resp.blob();
+      const cloneRes = await createElevenLabsVoiceClone({
+        apiKey,
+        name: voice.name,
+        description: voice.description,
+        file: blob,
+        fileName: voice.sourceFileName || `${voice.name}.mp3`,
+      });
+      const updated = await updateVoiceMasterClone(
+        sessionUser.id,
+        voice.id,
+        cloneRes.voiceId,
+        'elevenlabs'
+      );
+      setVoices((prev) => prev.map((v) => (v.id === voice.id ? updated : v)));
+      return updated;
+    },
+    [sessionUser, voices]
   );
 
   const deleteVoiceMaster = useCallback(
     async (voiceId: string) => {
       if (!sessionUser) return;
-      await deleteVoiceMasterInDb(sessionUser.id, voiceId);
+      const target = voices.find((v) => v.id === voiceId);
+      await deleteVoiceMasterInDb(sessionUser.id, voiceId, target?.audioUrl);
       setVoices((prev) => {
         const filtered = prev.filter((v) => v.id !== voiceId);
         if (studioParams.voiceId === voiceId) {
@@ -471,12 +583,13 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
       });
       showToast('Master suara dihapus dari koleksi.', 'info');
     },
-    [sessionUser, showToast, studioParams.voiceId]
+    [sessionUser, showToast, studioParams.voiceId, voices]
   );
 
   const addVoiceOverResult = useCallback(
     async (
-      item: Omit<VoiceOverItem, 'id' | 'dateLabel' | 'timestampLabel' | 'status'>
+      item: Omit<VoiceOverItem, 'id' | 'dateLabel' | 'timestampLabel' | 'status'>,
+      audioBlob?: Blob
     ): Promise<VoiceOverItem> => {
       if (!sessionUser) {
         throw new Error('Silakan masuk terlebih dahulu.');
@@ -485,7 +598,22 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
         const ensuredProfile = await fetchOrCreateProfile(sessionUser);
         setProfile(ensuredProfile);
       }
-      const created = await insertVoiceOver(sessionUser.id, item);
+
+      let storedAudioPath = item.audioUrl;
+      if (audioBlob) {
+        const ext = item.format === 'MP3' ? 'mp3' : 'wav';
+        storedAudioPath = await uploadAudioToStorage(
+          BUCKET_OUTPUTS,
+          sessionUser.id,
+          audioBlob,
+          `${item.title}.${ext}`
+        );
+      }
+
+      const created = await insertVoiceOver(sessionUser.id, {
+        ...item,
+        audioUrl: storedAudioPath,
+      });
       setHistory((prev) => [created, ...prev]);
       return created;
     },
@@ -495,11 +623,12 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
   const deleteHistoryItem = useCallback(
     async (id: string) => {
       if (!sessionUser) return;
-      await deleteVoiceOverInDb(sessionUser.id, id);
+      const target = history.find((h) => h.id === id);
+      await deleteVoiceOverInDb(sessionUser.id, id, target?.audioUrl);
       setHistory((prev) => prev.filter((h) => h.id !== id));
       showToast('Riwayat voice over dihapus.', 'info');
     },
-    [sessionUser, showToast]
+    [history, sessionUser, showToast]
   );
 
   const updateProfile = useCallback(
@@ -535,6 +664,7 @@ export const VoxMasterProvider: React.FC<{ children: React.ReactNode }> = ({
         setStudioParams,
         useVoiceInStudio,
         addVoiceMaster,
+        cloneExistingVoiceMaster,
         deleteVoiceMaster,
         addVoiceOverResult,
         deleteHistoryItem,

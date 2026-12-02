@@ -9,6 +9,9 @@ import {
 } from '../types/voxmaster';
 import { formatTimecode } from '../utils/audioEngine';
 
+export const BUCKET_SAMPLES = 'voice-samples';
+export const BUCKET_OUTPUTS = 'voice-outputs';
+
 const CATEGORY_LABEL_MAP: Record<VoiceCategory, string> = {
   'narasi-formal': 'Narasi Formal',
   'santai-ramah': 'Santai & Ramah',
@@ -134,6 +137,9 @@ export function mapVoiceMasterRow(row: any): VoiceMaster {
     sourceFileSizeMb:
       row.source_file_size_mb != null ? Number(row.source_file_size_mb) : undefined,
     audioUrl: row.sample_audio_url || undefined,
+    externalVoiceId: row.external_voice_id || undefined,
+    cloneProvider:
+      row.clone_provider === 'elevenlabs' ? 'elevenlabs' : 'local',
     isCustom: Boolean(row.is_custom ?? true),
   };
 }
@@ -264,6 +270,76 @@ export async function fetchVoiceMasters(userId: string): Promise<VoiceMaster[]> 
   return (data || []).map(mapVoiceMasterRow);
 }
 
+export async function uploadAudioToStorage(
+  bucket: string,
+  userId: string,
+  fileOrBlob: Blob,
+  fileName: string
+): Promise<string> {
+  const safeName =
+    fileName
+      .trim()
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .replace(/_+/g, '_') || `audio_${Date.now()}.mp3`;
+  const path = `${userId}/${Date.now()}_${safeName}`;
+  const contentType =
+    fileOrBlob.type ||
+    (safeName.toLowerCase().endsWith('.wav')
+      ? 'audio/wav'
+      : safeName.toLowerCase().endsWith('.webm')
+      ? 'audio/webm'
+      : 'audio/mpeg');
+
+  const { error } = await supabase.storage.from(bucket).upload(path, fileOrBlob, {
+    contentType,
+    upsert: false,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return path;
+}
+
+export async function resolveSignedAudioUrl(
+  bucket: string,
+  pathOrUrl?: string | null
+): Promise<string | undefined> {
+  if (!pathOrUrl) return undefined;
+  if (
+    pathOrUrl.startsWith('blob:') ||
+    pathOrUrl.startsWith('http://') ||
+    pathOrUrl.startsWith('https://')
+  ) {
+    return pathOrUrl;
+  }
+
+  const { data, error } = await supabase.storage
+    .from(bucket)
+    .createSignedUrl(pathOrUrl, 3600);
+
+  if (error || !data?.signedUrl) {
+    return undefined;
+  }
+  return data.signedUrl;
+}
+
+export async function removeAudioFromStorage(
+  bucket: string,
+  pathOrUrl?: string | null
+): Promise<void> {
+  if (
+    !pathOrUrl ||
+    pathOrUrl.startsWith('blob:') ||
+    pathOrUrl.startsWith('http://') ||
+    pathOrUrl.startsWith('https://')
+  ) {
+    return;
+  }
+  await supabase.storage.from(bucket).remove([pathOrUrl]);
+}
+
 export async function insertVoiceMaster(
   userId: string,
   input: {
@@ -275,6 +351,11 @@ export async function insertVoiceMaster(
     sourceType: 'record' | 'upload';
     sourceFileName?: string;
     sourceFileSizeMb?: number;
+    sampleAudioPath?: string;
+    waveform?: number[];
+    pitchPreset?: number;
+    externalVoiceId?: string;
+    cloneProvider?: 'elevenlabs' | 'local';
     accentIndex: number;
   }
 ): Promise<VoiceMaster> {
@@ -284,35 +365,89 @@ export async function insertVoiceMaster(
     'secondary',
   ];
   const accentColor = accents[input.accentIndex % accents.length];
-  const safeDur = Math.max(12, Math.round(input.durationSec || 15));
+  const safeDur = Math.max(1, Math.round(input.durationSec || 15));
+  const pitchPreset =
+    input.pitchPreset ?? (input.gender === 'Wanita' ? 1.12 : 0.96);
 
+  const basePayload: Record<string, unknown> = {
+    user_id: userId,
+    name: input.name.trim(),
+    gender: input.gender,
+    description:
+      input.description.trim() ||
+      'Model suara kustom hasil kloning neural 48kHz.',
+    category: input.category,
+    category_label: `${input.gender} • ${CATEGORY_LABEL_MAP[input.category]}`,
+    source_type: input.sourceType,
+    source_file_name: input.sourceFileName || null,
+    source_file_size_mb: input.sourceFileSizeMb ?? null,
+    sample_audio_url: input.sampleAudioPath || null,
+    accent_color: accentColor,
+    badges: [
+      input.externalVoiceId ? 'AI Clone Aktif' : 'Model Siap',
+      CATEGORY_LABEL_MAP[input.category],
+      '48kHz',
+    ],
+    sample_duration_sec: safeDur,
+    spectrum_title: 'Spektrum Vokal',
+    sample_text: `Halo, ini adalah master suara ${input.name.trim()} yang siap digunakan untuk narasi dan voice over studio.`,
+    waveform:
+      input.waveform && input.waveform.length > 0
+        ? input.waveform
+        : DEFAULT_WAVE_14,
+    pitch_preset: pitchPreset,
+    rate_preset: 1.0,
+    owner_consent_verified: true,
+    owner_consent_at: new Date().toISOString(),
+    is_custom: true,
+    status: 'ready',
+  };
+
+  const fullPayload = {
+    ...basePayload,
+    external_voice_id: input.externalVoiceId || null,
+    clone_provider: input.cloneProvider || 'local',
+  };
+
+  let { data, error } = await supabase
+    .from('voice_masters')
+    .insert(fullPayload)
+    .select('*')
+    .single();
+
+  // Fallback if SQL migration for external_voice_id / clone_provider has not been run yet
+  if (
+    error &&
+    (error.message?.includes('external_voice_id') ||
+      error.message?.includes('clone_provider'))
+  ) {
+    const retry = await supabase
+      .from('voice_masters')
+      .insert(basePayload)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
+
+  if (error) throw error;
+  return mapVoiceMasterRow(data);
+}
+
+export async function updateVoiceMasterClone(
+  userId: string,
+  voiceId: string,
+  externalVoiceId: string,
+  cloneProvider: 'elevenlabs' | 'local' = 'elevenlabs'
+): Promise<VoiceMaster> {
   const { data, error } = await supabase
     .from('voice_masters')
-    .insert({
-      user_id: userId,
-      name: input.name.trim(),
-      gender: input.gender,
-      description:
-        input.description.trim() ||
-        'Model suara kustom hasil kloning neural 48kHz.',
-      category: input.category,
-      category_label: `${input.gender} • ${CATEGORY_LABEL_MAP[input.category]}`,
-      source_type: input.sourceType,
-      source_file_name: input.sourceFileName || null,
-      source_file_size_mb: input.sourceFileSizeMb ?? null,
-      accent_color: accentColor,
-      badges: ['Model Siap', CATEGORY_LABEL_MAP[input.category], '48kHz'],
-      sample_duration_sec: safeDur,
-      spectrum_title: 'Spektrum Vokal',
-      sample_text: `Halo, ini adalah master suara ${input.name.trim()} yang siap digunakan untuk narasi dan voice over studio.`,
-      waveform: [42, 68, 88, 54, 96, 64, 48, 86, 72, 52, 82, 92, 50, 30],
-      pitch_preset: input.gender === 'Wanita' ? 1.12 : 0.96,
-      rate_preset: 1.0,
-      owner_consent_verified: true,
-      owner_consent_at: new Date().toISOString(),
-      is_custom: true,
-      status: 'ready',
+    .update({
+      external_voice_id: externalVoiceId,
+      clone_provider: cloneProvider,
     })
+    .eq('id', voiceId)
+    .eq('user_id', userId)
     .select('*')
     .single();
 
@@ -322,7 +457,8 @@ export async function insertVoiceMaster(
 
 export async function deleteVoiceMasterInDb(
   userId: string,
-  voiceId: string
+  voiceId: string,
+  sampleAudioPath?: string
 ): Promise<void> {
   const { error } = await supabase
     .from('voice_masters')
@@ -330,6 +466,7 @@ export async function deleteVoiceMasterInDb(
     .eq('id', voiceId)
     .eq('user_id', userId);
   if (error) throw error;
+  await removeAudioFromStorage(BUCKET_SAMPLES, sampleAudioPath);
 }
 
 export async function fetchVoiceOvers(userId: string): Promise<VoiceOverItem[]> {
@@ -383,7 +520,8 @@ export async function insertVoiceOver(
 
 export async function deleteVoiceOverInDb(
   userId: string,
-  id: string
+  id: string,
+  audioPath?: string
 ): Promise<void> {
   const { error } = await supabase
     .from('voice_overs')
@@ -391,4 +529,5 @@ export async function deleteVoiceOverInDb(
     .eq('id', id)
     .eq('user_id', userId);
   if (error) throw error;
+  await removeAudioFromStorage(BUCKET_OUTPUTS, audioPath);
 }

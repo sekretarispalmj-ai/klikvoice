@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useVoxMaster } from '../context/VoxMasterContext';
 import { SafeImage } from '../components/SafeImage';
-import { formatSupabaseError } from '../lib/supabaseService';
+import {
+  BUCKET_OUTPUTS,
+  formatSupabaseError,
+  resolveSignedAudioUrl,
+} from '../lib/supabaseService';
 import {
   formatTimecode,
   speakPreviewText,
@@ -37,10 +41,17 @@ export const RiwayatHasilPage: React.FC = () => {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
   const timerRef = useRef<number | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playSessionRef = useRef(0);
 
   useEffect(() => {
     return () => {
+      playSessionRef.current += 1;
       if (timerRef.current) window.clearInterval(timerRef.current);
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
       stopSpeechPreview();
     };
   }, []);
@@ -72,15 +83,20 @@ export const RiwayatHasilPage: React.FC = () => {
   const remainingGb = Math.max(0, Number((quotaGb - totalStorageGb).toFixed(2)));
 
   const stopCardPlayback = () => {
+    playSessionRef.current += 1;
     if (timerRef.current) {
       window.clearInterval(timerRef.current);
       timerRef.current = null;
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
     }
     stopSpeechPreview();
     setActivePlayId(null);
   };
 
-  const toggleCardPlay = (itemId: string) => {
+  const toggleCardPlay = async (itemId: string) => {
     const item = history.find((h) => h.id === itemId);
     if (!item) return;
 
@@ -90,9 +106,40 @@ export const RiwayatHasilPage: React.FC = () => {
     }
 
     stopCardPlayback();
+    const session = playSessionRef.current;
     setActivePlayId(itemId);
     const speed = speedMap[itemId] ?? 1.0;
     const voiceObj = voices.find((v) => v.id === item.voiceId);
+
+    const signedUrl = item.audioUrl
+      ? await resolveSignedAudioUrl(BUCKET_OUTPUTS, item.audioUrl)
+      : undefined;
+
+    if (session !== playSessionRef.current) return;
+
+    if (signedUrl) {
+      const audio = new Audio(signedUrl);
+      audio.playbackRate = speed;
+      audioRef.current = audio;
+      audio.ontimeupdate = () => {
+        setPlayProgressMap((prev) => ({ ...prev, [itemId]: audio.currentTime }));
+      };
+      audio.onended = () => {
+        audioRef.current = null;
+        setActivePlayId(null);
+        setPlayProgressMap((prev) => ({ ...prev, [itemId]: 0 }));
+      };
+      audio.onerror = () => {
+        audioRef.current = null;
+        setActivePlayId(null);
+      };
+      audio.play().catch((err) => {
+        console.error('History playback error:', err);
+        audioRef.current = null;
+        setActivePlayId(null);
+      });
+      return;
+    }
 
     speakPreviewText(item.script, {
       rate: speed,
@@ -125,6 +172,26 @@ export const RiwayatHasilPage: React.FC = () => {
     const current = speedMap[itemId] ?? 1.0;
     const next = options[(options.indexOf(current) + 1) % options.length];
     setSpeedMap((prev) => ({ ...prev, [itemId]: next }));
+    if (activePlayId === itemId && audioRef.current) {
+      audioRef.current.playbackRate = next;
+    }
+  };
+
+  const handleDownloadHistoryItem = async (
+    item: (typeof history)[number],
+    format: 'WAV' | 'MP3',
+    voiceObj: (typeof voices)[number] | undefined
+  ) => {
+    setOpenDownloadId(null);
+    const resolvedUrl = await resolveSignedAudioUrl(BUCKET_OUTPUTS, item.audioUrl);
+    triggerAudioDownload(
+      item.title,
+      format,
+      voiceObj,
+      Math.min(8, item.durationSec),
+      resolvedUrl
+    );
+    showToast(`Mengunduh ${item.title} (${format})...`);
   };
 
   return (
@@ -567,17 +634,7 @@ export const RiwayatHasilPage: React.FC = () => {
                         <div className="absolute left-0 bottom-full mb-2 w-48 rounded-xl bg-surface-container-high border border-outline-variant/30 shadow-2xl p-1.5 z-40 flex flex-col gap-1">
                           <button
                             type="button"
-                            onClick={() => {
-                              setOpenDownloadId(null);
-                              triggerAudioDownload(
-                                item.title,
-                                'WAV',
-                                voiceObj,
-                                Math.min(8, item.durationSec),
-                                item.audioUrl
-                              );
-                              showToast(`Mengunduh ${item.title} (WAV)...`);
-                            }}
+                            onClick={() => handleDownloadHistoryItem(item, 'WAV', voiceObj)}
                             className="w-full text-left px-3 py-2 rounded-lg hover:bg-primary-container hover:text-on-primary-container text-on-surface text-label-md flex items-center justify-between"
                           >
                             <span>Format WAV</span>
@@ -587,17 +644,7 @@ export const RiwayatHasilPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              setOpenDownloadId(null);
-                              triggerAudioDownload(
-                                item.title,
-                                'MP3',
-                                voiceObj,
-                                Math.min(8, item.durationSec),
-                                item.audioUrl
-                              );
-                              showToast(`Mengunduh ${item.title} (MP3)...`);
-                            }}
+                            onClick={() => handleDownloadHistoryItem(item, 'MP3', voiceObj)}
                             className="w-full text-left px-3 py-2 rounded-lg hover:bg-primary-container hover:text-on-primary-container text-on-surface text-label-md flex items-center justify-between"
                           >
                             <span>Format MP3</span>

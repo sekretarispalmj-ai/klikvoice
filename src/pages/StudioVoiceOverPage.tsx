@@ -4,6 +4,11 @@ import { VoiceExpression } from '../types/voxmaster';
 import { SafeImage } from '../components/SafeImage';
 import { formatSupabaseError } from '../lib/supabaseService';
 import {
+  getVoiceCloneApiKey,
+  synthesizeElevenLabsSpeech,
+} from '../lib/voiceCloneService';
+import {
+  createSynthesizedWavBlob,
   formatTimecode,
   speakPreviewText,
   stopSpeechPreview,
@@ -38,6 +43,7 @@ export const StudioVoiceOverPage: React.FC = () => {
     studioParams,
     setStudioParams,
     addVoiceOverResult,
+    cloneExistingVoiceMaster,
     playingId,
     playSample,
     stopPlayback,
@@ -48,14 +54,18 @@ export const StudioVoiceOverPage: React.FC = () => {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const resultSectionRef = useRef<HTMLElement | null>(null);
   const playTimerRef = useRef<number | null>(null);
+  const resultAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isCloningExisting, setIsCloningExisting] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [hasGenerated, setHasGenerated] = useState(false);
   const [resultTitle, setResultTitle] = useState('VO_Studio_Master');
   const [resultDurationSec, setResultDurationSec] = useState(6);
   const [generatedAtLabel, setGeneratedAtLabel] = useState('Siap Putar');
   const [resultWaveform, setResultWaveform] = useState<number[]>(DEFAULT_WAVE_48);
+  const [generatedAudioBlob, setGeneratedAudioBlob] = useState<Blob | null>(null);
+  const [generatedAudioUrl, setGeneratedAudioUrl] = useState<string | undefined>(undefined);
 
   // Result player state
   const [isResultPlaying, setIsResultPlaying] = useState(false);
@@ -80,17 +90,41 @@ export const StudioVoiceOverPage: React.FC = () => {
   useEffect(() => {
     return () => {
       if (playTimerRef.current) window.clearInterval(playTimerRef.current);
+      if (resultAudioRef.current) {
+        resultAudioRef.current.pause();
+        resultAudioRef.current = null;
+      }
+      if (generatedAudioUrl) {
+        URL.revokeObjectURL(generatedAudioUrl);
+      }
       stopSpeechPreview();
     };
-  }, []);
+  }, [generatedAudioUrl]);
+
+  useEffect(() => {
+    if (resultAudioRef.current) {
+      resultAudioRef.current.volume = Math.max(0, Math.min(1, volume / 100));
+    }
+  }, [volume]);
 
   const stopResultPlayer = () => {
     if (playTimerRef.current) {
       window.clearInterval(playTimerRef.current);
       playTimerRef.current = null;
     }
+    if (resultAudioRef.current) {
+      resultAudioRef.current.pause();
+    }
     stopSpeechPreview();
     setIsResultPlaying(false);
+  };
+
+  const seekResultTo = (nextSec: number) => {
+    const clamped = Math.max(0, Math.min(resultDurationSec, nextSec));
+    setCurrentSec(clamped);
+    if (resultAudioRef.current) {
+      resultAudioRef.current.currentTime = clamped;
+    }
   };
 
   const toggleResultPlay = () => {
@@ -100,6 +134,33 @@ export const StudioVoiceOverPage: React.FC = () => {
     }
 
     stopPlayback();
+
+    if (generatedAudioUrl) {
+      if (!resultAudioRef.current || resultAudioRef.current.src !== generatedAudioUrl) {
+        const audio = new Audio(generatedAudioUrl);
+        resultAudioRef.current = audio;
+        audio.ontimeupdate = () => {
+          setCurrentSec(audio.currentTime);
+        };
+        audio.onended = () => {
+          setIsResultPlaying(false);
+          setCurrentSec(0);
+        };
+      }
+      const audio = resultAudioRef.current;
+      const startAt = currentSec >= resultDurationSec ? 0 : currentSec;
+      audio.currentTime = startAt;
+      audio.playbackRate = Math.max(0.5, Math.min(2.0, studioParams.speed));
+      audio.volume = Math.max(0, Math.min(1, volume / 100));
+      setIsResultPlaying(true);
+      audio.play().catch((err) => {
+        console.error('Result audio play error:', err);
+        setIsResultPlaying(false);
+        showToast('Gagal memutar audio hasil sintesis.', 'error');
+      });
+      return;
+    }
+
     setIsResultPlaying(true);
     let startAt = currentSec >= resultDurationSec ? 0 : currentSec;
     setCurrentSec(startAt);
@@ -159,7 +220,25 @@ export const StudioVoiceOverPage: React.FC = () => {
     }, 10);
   };
 
-  const handleGenerate = () => {
+  const handleCloneSelectedVoice = async () => {
+    if (!selectedVoice) return;
+    setIsCloningExisting(true);
+    try {
+      const updated = await cloneExistingVoiceMaster(selectedVoice.id);
+      showToast(
+        `Master suara "${updated.name}" berhasil dikloning ke mesin AI Voice Cloning!`
+      );
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mengkloning master suara.',
+        'error'
+      );
+    } finally {
+      setIsCloningExisting(false);
+    }
+  };
+
+  const handleGenerate = async () => {
     if (!selectedVoice) {
       showToast(
         'Buat minimal satu Master Suara terlebih dahulu sebelum menghasilkan Voice Over.',
@@ -173,22 +252,61 @@ export const StudioVoiceOverPage: React.FC = () => {
       return;
     }
     stopResultPlayer();
+    if (resultAudioRef.current) {
+      resultAudioRef.current.pause();
+      resultAudioRef.current = null;
+    }
     setIsGenerating(true);
     setSavedFlag(false);
 
-    setTimeout(() => {
-      const firstWords = studioParams.script
-        .trim()
-        .replace(/\[[^\]]+\]/g, '')
-        .trim()
-        .split(/\s+/)
-        .slice(0, 4)
-        .join('_')
-        .replace(/[^a-zA-Z0-9_]/g, '');
-      setResultTitle(firstWords ? `VO_${firstWords}` : 'VO_Studio_Master');
+    const firstWords = studioParams.script
+      .trim()
+      .replace(/\[[^\]]+\]/g, '')
+      .trim()
+      .split(/\s+/)
+      .slice(0, 4)
+      .join('_')
+      .replace(/[^a-zA-Z0-9_]/g, '');
+    const nextTitle = firstWords ? `VO_${firstWords}` : 'VO_Studio_Master';
+
+    const apiKey = getVoiceCloneApiKey();
+
+    try {
+      if (selectedVoice.externalVoiceId && apiKey) {
+        const res = await synthesizeElevenLabsSpeech({
+          apiKey,
+          voiceId: selectedVoice.externalVoiceId,
+          text: studioParams.script,
+          emotion: studioParams.emotion,
+          depth: studioParams.depth,
+        });
+
+        const objectUrl = URL.createObjectURL(res.audioBlob);
+        setGeneratedAudioBlob(res.audioBlob);
+        setGeneratedAudioUrl(objectUrl);
+        setResultTitle(nextTitle);
+        setResultDurationSec(Math.max(2, res.durationSec));
+        setCurrentSec(0);
+        setGeneratedAtLabel('Baru saja • Suara Kloning AI Asli');
+        setResultWaveform(res.waveform);
+        setHasGenerated(true);
+        showToast(
+          `Naskah berhasil dibacakan dengan suara master "${selectedVoice.name}"!`
+        );
+        resultSectionRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'nearest',
+        });
+        return;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      setGeneratedAudioBlob(null);
+      setGeneratedAudioUrl(undefined);
+      setResultTitle(nextTitle);
       setResultDurationSec(Math.max(3, estSec));
       setCurrentSec(0);
-      setGeneratedAtLabel('Baru saja');
+      setGeneratedAtLabel('Baru saja • Preview Browser TTS');
       setResultWaveform(
         DEFAULT_WAVE_48.map((val, idx) =>
           Math.max(
@@ -198,50 +316,73 @@ export const StudioVoiceOverPage: React.FC = () => {
         )
       );
       setHasGenerated(true);
-      setIsGenerating(false);
-      showToast('Voice Over AI berhasil disintesis!');
+      showToast(
+        apiKey
+          ? 'Preview browser dibuat. Klik "Aktifkan Kloning Suara Asli" pada kartu master untuk memakai suara MP3 asli.'
+          : 'Preview suara browser dibuat. Atur API Key ElevenLabs di Pengaturan agar naskah dibacakan memakai suara MP3 master.'
+      );
       resultSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 1100);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'Gagal mensintesis voice over.',
+        'error'
+      );
+    } finally {
+      setIsGenerating(false);
+    }
   };
 
   const handleSaveToHistory = async (format: 'WAV' | 'MP3' = 'WAV') => {
     if (!selectedVoice) return;
     setIsSaving(true);
     try {
+      const effectiveFormat: 'WAV' | 'MP3' = generatedAudioBlob?.type.includes('mpeg')
+        ? 'MP3'
+        : format;
+      const fallbackBlob =
+        generatedAudioBlob ??
+        createSynthesizedWavBlob(
+          Math.min(10, resultDurationSec),
+          selectedVoice.gender === 'Wanita' ? 320 : 210
+        );
       const cleanTitle = resultTitle.replace(/_/g, ' ');
-      const sizeMb =
-        format === 'WAV'
-          ? Number((resultDurationSec * 0.25 + 1.2).toFixed(1))
-          : Number((resultDurationSec * 0.05 + 0.5).toFixed(1));
-      await addVoiceOverResult({
-        title: cleanTitle,
-        categoryLabel: 'Produksi Studio VO',
-        voiceId: selectedVoice.id,
-        voiceName: selectedVoice.name,
-        voiceSubtitle: selectedVoice.categoryLabel,
-        voiceAvatarUrl: selectedVoice.avatarUrl,
-        voiceAccent: selectedVoice.accentColor,
-        durationLabel: formatTimecode(resultDurationSec),
-        durationSec: resultDurationSec,
-        format,
-        specLine:
-          format === 'WAV'
-            ? `WAV Lossless • 48.000 Hz • 24-Bit Stereo • ${sizeMb} MB`
-            : `MP3 • 320 kbps • 48.000 Hz • ${sizeMb} MB`,
-        shortSpec: format === 'WAV' ? 'WAV 48kHz' : 'MP3 320kbps',
-        channelBadge: 'L-R STEREO',
-        sizeMb,
-        script: studioParams.script,
-        waveform: resultWaveform,
-        speed: studioParams.speed,
-        pitch: studioParams.pitch,
-        depth: studioParams.depth,
-        emotion: studioParams.emotion,
-        denoise: studioParams.denoise,
-        normalize: studioParams.normalize,
-      });
+      const sizeMb = Number(
+        Math.max(0.1, fallbackBlob.size / (1024 * 1024)).toFixed(2)
+      );
+      await addVoiceOverResult(
+        {
+          title: cleanTitle,
+          categoryLabel: generatedAudioBlob
+            ? 'Produksi AI Voice Clone'
+            : 'Produksi Studio VO',
+          voiceId: selectedVoice.id,
+          voiceName: selectedVoice.name,
+          voiceSubtitle: selectedVoice.categoryLabel,
+          voiceAvatarUrl: selectedVoice.avatarUrl,
+          voiceAccent: selectedVoice.accentColor,
+          durationLabel: formatTimecode(resultDurationSec),
+          durationSec: resultDurationSec,
+          format: effectiveFormat,
+          specLine:
+            effectiveFormat === 'WAV'
+              ? `WAV Lossless • 48.000 Hz • 24-Bit Stereo • ${sizeMb} MB`
+              : `MP3 • AI Voice Clone • 44.100 Hz • ${sizeMb} MB`,
+          shortSpec: effectiveFormat === 'WAV' ? 'WAV 48kHz' : 'MP3 AI Clone',
+          channelBadge: 'L-R STEREO',
+          sizeMb,
+          script: studioParams.script,
+          waveform: resultWaveform,
+          speed: studioParams.speed,
+          pitch: studioParams.pitch,
+          depth: studioParams.depth,
+          emotion: studioParams.emotion,
+          denoise: studioParams.denoise,
+          normalize: studioParams.normalize,
+        },
+        fallbackBlob
+      );
       setSavedFlag(true);
-      showToast('Hasil voice over disimpan ke Supabase (Riwayat Hasil)!');
+      showToast('Audio hasil voice over tersimpan ke Supabase Storage & Riwayat!');
     } catch (err) {
       showToast(
         formatSupabaseError(err, 'Gagal menyimpan hasil ke Supabase.'),
@@ -254,13 +395,15 @@ export const StudioVoiceOverPage: React.FC = () => {
 
   const handleDownload = (format: 'WAV' | 'MP3') => {
     setDownloadMenuOpen(false);
+    const effectiveFormat = generatedAudioBlob?.type.includes('mpeg') ? 'MP3' : format;
     triggerAudioDownload(
       resultTitle,
-      format,
+      effectiveFormat,
       selectedVoice,
-      Math.min(10, resultDurationSec)
+      Math.min(10, resultDurationSec),
+      generatedAudioUrl
     );
-    showToast(`Mengunduh ${resultTitle}.${format.toLowerCase()}...`);
+    showToast(`Mengunduh ${resultTitle}.${effectiveFormat.toLowerCase()}...`);
   };
 
   const progressRatio =
@@ -421,18 +564,22 @@ export const StudioVoiceOverPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-center justify-between pt-space-xs">
-                  <div className="flex items-center gap-space-xs">
+                  <div className="flex items-center gap-space-xs flex-wrap">
                     <span
                       className={`px-2 py-0.5 rounded-full font-label-sm text-label-sm ${
-                        idx === 0
+                        voice.externalVoiceId
+                          ? 'bg-tertiary/15 text-tertiary'
+                          : idx === 0
                           ? 'bg-primary-container/30 text-primary'
                           : 'bg-surface-container-high text-on-surface-variant'
                       }`}
                     >
-                      {voice.badges[1] || 'Kualitas HD'}
+                      {voice.externalVoiceId
+                        ? 'AI Clone Aktif'
+                        : voice.badges[1] || 'Sampel Tersimpan'}
                     </span>
                     <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      48kHz Master
+                      {voice.audioUrl ? 'MP3 Siap' : '48kHz Master'}
                     </span>
                   </div>
                   <button
@@ -445,6 +592,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                         pitch: voice.pitchPreset,
                         gender: voice.gender,
                         audioUrl: voice.audioUrl,
+                        storageBucket: 'voice-samples',
                         durationSec: voice.sampleDurationSec,
                       });
                     }}
@@ -468,6 +616,41 @@ export const StudioVoiceOverPage: React.FC = () => {
             );
           })}
         </div>
+        )}
+
+        {selectedVoice && !selectedVoice.externalVoiceId && (
+          <div className="rounded-xl border border-primary/25 bg-surface-container-low px-space-md py-space-sm flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+            <div className="flex items-start sm:items-center gap-space-sm">
+              <span className="material-symbols-outlined text-primary text-title-md shrink-0">
+                graphic_eq
+              </span>
+              <p className="font-body-sm text-body-sm text-on-surface-variant">
+                {getVoiceCloneApiKey()
+                  ? selectedVoice.audioUrl
+                    ? `Master "${selectedVoice.name}" sudah memiliki file MP3 di Supabase. Aktifkan AI Voice Cloning agar naskah dibacakan dengan suara aslinya.`
+                    : `Unggah sampel MP3 di menu Buat Master Suara untuk mengaktifkan kloning suara asli.`
+                  : 'Mode saat ini memakai Preview Browser TTS. Masukkan API Key ElevenLabs di Pengaturan agar naskah dibaca dengan suara MP3 master Anda.'}
+              </p>
+            </div>
+            {getVoiceCloneApiKey() && selectedVoice.audioUrl ? (
+              <button
+                type="button"
+                disabled={isCloningExisting}
+                onClick={handleCloneSelectedVoice}
+                className="shrink-0 px-space-md py-space-xs rounded-xl bg-gradient-to-r from-primary to-primary-container text-on-primary font-label-md text-label-md hover:opacity-95 disabled:opacity-60 transition-opacity"
+              >
+                {isCloningExisting ? 'Mengkloning...' : 'Aktifkan Kloning Suara Asli'}
+              </button>
+            ) : !getVoiceCloneApiKey() ? (
+              <button
+                type="button"
+                onClick={() => navigate('pengaturan')}
+                className="shrink-0 px-space-md py-space-xs rounded-xl border border-primary/40 text-primary font-label-md text-label-md hover:bg-primary/10 transition-colors"
+              >
+                Atur API Key
+              </button>
+            ) : null}
+          </div>
         )}
       </section>
 
@@ -922,7 +1105,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                     1,
                     Math.max(0, (e.clientX - rect.left) / rect.width)
                   );
-                  setCurrentSec(Math.round(clickRatio * resultDurationSec * 10) / 10);
+                  seekResultTo(Math.round(clickRatio * resultDurationSec * 10) / 10);
                 }}
                 className="relative w-full h-24 flex items-center justify-between gap-[2px] sm:gap-[3px] py-space-xs cursor-pointer"
                 title="Klik untuk memindahkan posisi putar"
@@ -971,7 +1154,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCurrentSec((s) => Math.max(0, s - 5))}
+                  onClick={() => seekResultTo(currentSec - 5)}
                   className="text-on-surface-variant hover:text-on-surface transition-colors p-space-xs"
                   title="Mundur 5 detik"
                 >
@@ -981,9 +1164,7 @@ export const StudioVoiceOverPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    setCurrentSec((s) => Math.min(resultDurationSec, s + 5))
-                  }
+                  onClick={() => seekResultTo(currentSec + 5)}
                   className="text-on-surface-variant hover:text-on-surface transition-colors p-space-xs"
                   title="Maju 5 detik"
                 >

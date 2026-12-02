@@ -36,6 +36,8 @@ export interface VoiceMaster {
   sourceFileName?: string;
   sourceFileSizeMb?: number;
   audioUrl?: string;
+  externalVoiceId?: string;
+  cloneProvider?: 'elevenlabs' | 'local';
   isCustom?: boolean;
 }
 
